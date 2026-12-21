@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- /storage/emulated/0/... (public Download dir where files land) -->
+    <external-path name="external" path="." />
+    <!-- app-private fallback dirs -->
+    <external-files-path name="external_files" path="." />
+    <files-path name="internal_files" path="." />
+</paths>
+
+
+
+

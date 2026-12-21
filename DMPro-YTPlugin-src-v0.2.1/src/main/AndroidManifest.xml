@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMPro YT Plugin — GPL-3.0 (see LICENSE). Separate APK on purpose: it is the
+     license boundary that keeps the main DMPro APK Apache-2.0 clean. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- v0.2.1 (DMPro v3.4): protectionLevel is now "normal", not
+         "signature". The signature rule was the whole "plugin signature
+         not paired" failure: any rebuild/re-sign of either APK broke
+         YouTube downloads until both were reinstalled in lockstep. The
+         resolver only returns public stream URLs for a URL the caller
+         supplies, so pairing by signature bought nothing. Both APKs are
+         still built and signed together in one release. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="DMPro YT Plugin (GPL)"
+        android:allowBackup="false">
+
+        <service
+            android:name=".ResolveService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.dmpro.ytplugin.ACTION_RESOLVE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

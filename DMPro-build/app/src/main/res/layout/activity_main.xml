@@ -1,0 +1,602 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DMPro v2.5 REFINED single-bar shell (on v2.2 code):
+     - modeRow app bar sits BELOW the system status bar (insets applied in
+       MainActivity.applyInsets: status-bar inset + 6dp, Z9/Pad 6 safe)
+     - Browser | Downloads segmented switch always visible, live badge
+     - left tab rail only at >=600dp window width; phones get a Tabs button
+       + tab sheet (no 74dp rail eating a 360dp phone screen)
+     - zero emoji in chrome; states named in words -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/bg">
+
+    <!-- DMPro 3.7: one compact browser bar with real vector controls. -->
+    <LinearLayout
+        android:id="@+id/browserTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@color/surface"
+        android:paddingHorizontal="7dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="7dp">
+
+        <TextView
+            android:id="@+id/btnBack"
+            android:contentDescription="Back"
+            android:layout_width="40dp"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/icon_button_bg"
+            android:drawableStart="@drawable/ic_back"
+            android:paddingStart="8dp"
+            android:text=""
+            android:textColor="@color/text" />
+
+        <TextView
+            android:id="@+id/btnForward"
+            android:contentDescription="Forward"
+            android:layout_width="40dp"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/icon_button_bg"
+            android:drawableStart="@drawable/ic_forward"
+            android:paddingStart="8dp"
+            android:text=""
+            android:textColor="@color/text"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/downloadsTitle"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:text="Downloads"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            android:textColor="@color/text"
+            android:paddingStart="8dp"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/browserUrl"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_weight="1"
+            android:hint="Search or enter address"
+            android:textColor="@color/text"
+            android:textColorHint="@color/textDim"
+            android:textSize="15sp"
+            android:background="@drawable/field_bg"
+            android:paddingStart="14dp"
+            android:paddingEnd="10dp"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:layout_marginHorizontal="4dp" />
+
+        <TextView
+            android:id="@+id/urlClear"
+            android:contentDescription="Clear address"
+            android:layout_width="38dp"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/icon_button_bg"
+            android:drawableStart="@drawable/ic_close"
+            android:paddingStart="7dp"
+            android:text=""
+            android:textColor="@color/textDim"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/btnRefresh"
+            android:contentDescription="Refresh or stop loading"
+            android:layout_width="40dp"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/icon_button_bg"
+            android:drawableStart="@drawable/ic_refresh"
+            android:paddingStart="8dp"
+            android:text=""
+            android:textColor="@color/text"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/shieldBadge"
+            android:contentDescription="Ad blocker blocked count"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:gravity="center"
+            android:minWidth="42dp"
+            android:paddingHorizontal="7dp"
+            android:text="Blocked 0"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:textColor="@color/amber"
+            android:background="@drawable/chip_active_bg"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/tabsBtn"
+            android:contentDescription="Tabs"
+            android:layout_width="wrap_content"
+            android:minWidth="42dp"
+            android:layout_height="42dp"
+            android:gravity="center"
+            android:text="Tabs 1"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="@color/amber"
+            android:background="@drawable/chip_active_bg"
+            android:paddingHorizontal="7dp"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/modeToggle"
+            android:contentDescription="Switch between Browser and Downloads"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:gravity="center"
+            android:text="Downloads"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            android:textColor="@color/bg"
+            android:background="@drawable/btn_amber_bg"
+            android:paddingHorizontal="9dp"
+            android:layout_marginStart="4dp" />
+
+        <TextView
+            android:id="@+id/btnMenu"
+            android:contentDescription="Browser menu"
+            android:layout_width="40dp"
+            android:layout_height="42dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/icon_button_bg"
+            android:drawableStart="@drawable/ic_menu"
+            android:paddingStart="8dp"
+            android:text=""
+            android:textColor="@color/text"
+            android:layout_marginStart="4dp" />
+    </LinearLayout>
+
+
+    
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/rail"
+            android:layout_width="72dp"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:background="@color/surface"
+            android:gravity="center_horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="TABS"
+                android:textSize="10sp"
+                android:textColor="@color/textDim"
+                android:paddingTop="10dp"
+                android:paddingBottom="4dp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+                <LinearLayout
+                    android:id="@+id/tabStrip"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/newTabBtn"
+                android:contentDescription="Open a new tab"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:paddingVertical="16dp"
+                android:text="+ New tab"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="@color/amber" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/panelsRow"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/browserPanel"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                
+                <LinearLayout
+                    android:id="@+id/suggestBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@color/surface2"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/findBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@color/surface2"
+                    android:paddingHorizontal="6dp"
+                    android:paddingVertical="4dp"
+                    android:visibility="gone">
+
+                    <EditText
+                        android:id="@+id/findInput"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:hint="Find in page"
+                        android:textColor="@color/text"
+                        android:textColorHint="@color/textDim"
+                        android:textSize="14sp"
+                        android:background="@drawable/field_bg"
+                        android:paddingHorizontal="10dp"
+                        android:inputType="text"
+                        android:maxLines="1" />
+
+                    <TextView
+                        android:id="@+id/findCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="0 / 0"
+                        android:textSize="13sp"
+                        android:textColor="@color/amber"
+                        android:paddingHorizontal="8dp" />
+
+                    <TextView
+                        android:id="@+id/findPrev"
+                        android:contentDescription="Previous match"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="Prev"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text"
+                        android:paddingHorizontal="8dp" />
+
+                    <TextView
+                        android:id="@+id/findNext"
+                        android:contentDescription="Next match"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="Next"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text"
+                        android:paddingHorizontal="8dp" />
+
+                    <TextView
+                        android:id="@+id/findClose"
+                        android:contentDescription="Close find bar"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:text="Close"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/amber"
+                        android:paddingHorizontal="8dp" />
+                </LinearLayout>
+
+                <ProgressBar
+                    android:id="@+id/webProgress"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="2dp"
+                    android:max="100"
+                    android:progressTint="@color/amber" />
+
+                <FrameLayout
+                    android:id="@+id/webArea"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <FrameLayout
+                        android:id="@+id/webContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <ScrollView
+                        android:id="@+id/startPage"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:visibility="gone">
+                    <LinearLayout
+                        android:id="@+id/startPageContent"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="16dp" />
+                </ScrollView>
+
+                        <TextView
+                            android:id="@+id/mediaBtn"
+                            android:contentDescription="Media found on this page. Tap to choose what to download"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="bottom|end"
+                            android:layout_marginEnd="14dp"
+                            android:layout_marginBottom="16dp"
+                            android:gravity="center"
+                            android:minHeight="44dp"
+                            android:paddingHorizontal="16dp"
+                            android:text="Media"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/bg"
+                            android:background="@drawable/btn_amber_bg"
+                            android:elevation="6dp"
+                            android:visibility="gone" />
+                </FrameLayout>
+
+                            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/downloadsPanel"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:padding="10dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Downloads"
+                    android:textSize="20sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text"
+                    android:paddingBottom="2dp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Paste one or more links, or save media from a page in the browser."
+                    android:textSize="13sp"
+                    android:textColor="@color/textDim"
+                    android:paddingBottom="8dp" />
+
+                <EditText
+                    android:id="@+id/dlSearch"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:hint="Search downloads"
+                    android:textColor="@color/text"
+                    android:textColorHint="@color/textDim"
+                    android:textSize="14sp"
+                    android:background="@drawable/field_bg"
+                    android:paddingHorizontal="10dp"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:layout_marginBottom="6dp" />
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:scrollbars="none">
+                    <LinearLayout
+                        android:id="@+id/filterChips"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="6dp">
+
+                    <TextView
+                        android:id="@+id/pauseAllBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:gravity="center"
+                        android:text="Pause all"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text"
+                        android:background="@drawable/chip_bg"
+                        android:paddingHorizontal="12dp" />
+
+                    <TextView
+                        android:id="@+id/resumeAllBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:gravity="center"
+                        android:text="Resume all"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        android:textColor="@color/text"
+                        android:background="@drawable/chip_bg"
+                        android:paddingHorizontal="12dp"
+                        android:layout_marginStart="6dp" />
+
+                    <TextView
+                        android:id="@+id/dlTotals"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="end"
+                        android:textSize="12sp"
+                        android:textColor="@color/textDim" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <EditText
+                        android:id="@+id/urlInput"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:hint="Paste link(s)…"
+                        android:textColor="@color/text"
+                        android:textColorHint="@color/textDim"
+                        android:textSize="16sp"
+                        android:minHeight="54dp"
+                        android:inputType="textMultiLine"
+                        android:maxLines="2"
+                        android:background="@drawable/field_bg"
+                        android:paddingHorizontal="12dp"
+                        android:layout_marginEnd="6dp" />
+
+                    <Button
+                        android:id="@+id/downloadButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Download"
+                        android:textSize="16sp"
+                        android:minHeight="54dp"
+                        android:textColor="@color/bg"
+                        android:backgroundTint="@color/amber" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:id="@+id/pathText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:textSize="12sp"
+                        android:textColor="@color/textDim"
+                        android:paddingVertical="2dp" />
+
+                    <Button
+                        android:id="@+id/grantButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Grant access"
+                        android:textSize="15sp"
+                        android:minHeight="48dp"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Active downloads:"
+                        android:textSize="14sp"
+                        android:textColor="@color/textDim" />
+
+                    <Spinner
+                        android:id="@+id/parallelSpinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="— extras queue up"
+                        android:textSize="14sp"
+                        android:textColor="@color/textDim"
+                        android:layout_marginStart="8dp" />
+                </LinearLayout>
+
+                <CheckBox
+                    android:id="@+id/streamModeCheck"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Stream mode — in-order bytes (single connection)"
+                    android:textSize="14sp"
+                    android:textColor="@color/textDim" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/downloadList"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/statusStrip"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@color/surface"
+                android:paddingHorizontal="10dp">
+
+                <TextView
+                    android:id="@+id/stripSpeed"
+                    android:layout_width="150dp"
+                    android:layout_height="wrap_content"
+                    android:text="0 B/s"
+                    android:textSize="17sp"
+                    android:textColor="@color/amber"
+                    android:fontFamily="monospace" />
+
+                <com.dmpro.app.SpeedGraphView
+                    android:id="@+id/stripGraph"
+                    android:layout_width="0dp"
+                    android:layout_height="30dp"
+                    android:layout_weight="1"
+                    android:layout_marginHorizontal="10dp" />
+
+                <TextView
+                    android:id="@+id/stripInfo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 dl"
+                    android:textSize="15sp"
+                    android:textColor="@color/textDim"
+                    android:fontFamily="monospace" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

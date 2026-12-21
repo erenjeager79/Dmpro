@@ -1,0 +1,582 @@
+package com.dmpro.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.net.URI
+import java.util.Collections
+import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * Phase B — media capture ("like 1DM+"): finds downloadable video/audio/file
+ * links on the page and feeds the engine with the browser session (cookies +
+ * referer + UA) so gated hosts accept the request.
+ *
+ * Priority order (the "better plan"): 1) what the site itself hands us
+ * (DownloadListener / Content-Disposition), 2) DOM links + video elements +
+ * fetch/XHR probes (TurboScripts.MEDIA_JS), 3) network sniffing. Classification
+ * follows mrowser (MIT): manifest > plain file, segments told apart from whole
+ * files by filename. No GPL code here.
+ */
+object MediaCapture {
+
+    enum class Kind { FILE, HLS, DASH }
+    enum class MediaType { VIDEO, AUDIO, OTHER }
+
+    data class Candidate(
+        val url: String,
+        val kind: Kind,
+        val label: String,
+        val pageUrl: String,
+        val size: Long = -1L,
+        val mimeType: String = "",
+        val seenAt: Long = System.currentTimeMillis(),
+        val headers: Map<String, String> = emptyMap(),
+        val quality: String = "",
+        val track: String = "",
+        val sourceHint: String = "",
+        val groupKey: String = "",
+        val isMaster: Boolean = false,
+    )
+
+    /** Invoked on the main thread whenever the candidate list changes. */
+    var onChanged: (() -> Unit)? = null
+
+    private lateinit var appContext: Context
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val MAX_CANDIDATES = 512
+    private val byTab =
+        ConcurrentHashMap<Int, MutableMap<String, Candidate>>()
+
+    private val mediaExtRe = Regex(
+        "(?i)[.](mp4|mkv|webm|avi|mov|m4v|flv|wmv|ogv|3gp|mp3|m4a|aac|flac|wav|ogg|opus|zip|rar|7z|iso|apk)([?#]|\$)"
+    )
+    // Fragment segments are not user files - never offer them as downloads.
+    // Sites use .ts/.m4s chunks, init fragments, numbered paths, and signed
+    // range URLs. The shared rule is used by request capture and body probes.
+    private val segmentRe = Regex(
+        "(?i)(?:[.](?:ts|m4s|cmfv|cmfa)(?:[?#]|\$)|" +
+            "(?:^|[/_.-])(?:init|fragment|frag|chunk|segment|seg|part|sequence|seq|filesequence|media)" +
+            "(?:[-_]?[a-z]*[0-9]+)*(?:[._-]|\$)|" +
+            "(?:^|/)[0-9]{3,}[.](?:ts|m4s|cmfv|cmfa)(?:[/?#]|\$)|" +
+            "(?:^|[/_.-])(?:preview|sprite|thumbnail|heatmap|_tpl_|template)(?:[._-]|\$)|" +
+            "(?:^|[?&])(?:range|seq|sequence|start|end|byte|part|segment)=[^&]+)"
+    )
+    private val dispositionNameRe = Regex("(?i)filename[*]?=[^;,]+")
+
+    fun isLikelySegment(url: String): Boolean {
+        if (isYouTubeStream(url)) return false
+        return segmentRe.containsMatchIn(url)
+    }
+
+    fun streamGroup(url: String, kind: Kind): String {
+        val uri = runCatching { URI(url) }.getOrNull()
+        val host = uri?.host?.lowercase().orEmpty()
+        val path = uri?.path.orEmpty().lowercase()
+        return host + "|" + path + "|" + kind.name
+    }
+
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .build()
+    }
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    // ---------- classification + registry ----------
+
+    /** YouTube (and clones) stream via extension-less videoplayback URLs. */
+    fun isYouTubeStream(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path.orEmpty()
+        return host.endsWith("googlevideo.com") && path.contains("videoplayback")
+    }
+
+    private val ytItagLabels = mapOf(
+        18 to "360p (with sound)", 22 to "720p (with sound)",
+        59 to "480p (with sound)", 43 to "360p WebM (with sound)",
+        37 to "1080p (with sound)",
+        137 to "1080p video only - no sound", 136 to "720p video only - no sound",
+        135 to "480p video only - no sound", 134 to "360p video only - no sound",
+        133 to "240p video only - no sound", 160 to "144p video only - no sound",
+        248 to "1080p WebM video only - no sound", 247 to "720p WebM video only - no sound",
+        140 to "audio only (m4a)", 251 to "audio only (WebM Opus)",
+        250 to "audio only (WebM Opus)", 249 to "audio only (WebM Opus)",
+        139 to "audio only (m4a low)",
+    )
+
+    private fun ytKey(url: String): String? {
+        if (!isYouTubeStream(url)) return null
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return null
+        val itag = uri.getQueryParameter("itag") ?: return "yt-stream"
+        val mime = uri.getQueryParameter("mime").orEmpty()
+        return "yt|$itag|$mime"
+    }
+
+    private fun hlsFamily(c: Candidate): String {
+        val uri = runCatching { java.net.URI(c.url) }.getOrNull()
+        val parent = uri?.path.orEmpty().substringBeforeLast('/', "")
+        return (c.pageUrl.ifBlank { uri?.host.orEmpty() } + "|" + parent).lowercase()
+    }
+
+    private fun candidateIdentity(c: Candidate): String {
+        ytKey(c.url)?.let { return it }
+        val uri = runCatching { java.net.URI(c.url) }.getOrNull()
+        return if (uri == null) {
+            c.url.substringBefore('?').substringBefore('#').lowercase()
+        } else {
+            val stableQuery = uri.rawQuery.orEmpty()
+                .split('&')
+                .filter { part ->
+                    val key = part.substringBefore('=').lowercase()
+                    key.isNotBlank() && key !in setOf(
+                        "token", "sig", "signature", "expires", "expire", "policy",
+                        "key", "hm", "hmac", "auth", "authorization", "ip", "ua"
+                    )
+                }
+                .sorted()
+                .joinToString("&")
+            (uri.host.orEmpty().lowercase() + "|" + uri.path.orEmpty().lowercase() +
+                "|" + stableQuery)
+                .ifBlank { c.url.substringBefore('?').lowercase() }
+        }
+    }
+
+    private fun ytCandidate(url: String): Candidate {
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
+        val itag = uri?.getQueryParameter("itag")?.toIntOrNull()
+        val mime = uri?.getQueryParameter("mime").orEmpty()
+        val size = uri?.getQueryParameter("clen")?.toLongOrNull() ?: -1L
+        val known = itag?.let { ytItagLabels[it] }
+        val label = when {
+            known != null -> "YouTube $known"
+            mime.startsWith("audio") -> "YouTube audio only"
+            mime.startsWith("video") -> "YouTube video stream"
+            else -> "YouTube stream"
+        }
+        return Candidate(url, Kind.FILE, label, pageUrl = "", size = size)
+    }
+
+    fun classify(
+        url: String,
+        trusted: Boolean = false,
+        mimeType: String = "",
+    ): Kind? {
+        val u = url.lowercase()
+        val mime = mimeType.lowercase()
+        if (".m3u8" in u || "mpegurl" in mime) return Kind.HLS
+        if (".mpd" in u || "dash+xml" in mime) return Kind.DASH
+        if (isYouTubeStream(url)) return Kind.FILE
+        if (isLikelySegment(url)) return null
+        // A <video> element, media request, or player API TOLD us this is media.
+        // Trust it even without a file extension (token endpoints and CDN links).
+        if (trusted) return Kind.FILE
+        return if (mediaExtRe.containsMatchIn(url)) Kind.FILE else null
+    }
+
+    fun observe(
+        tabId: Int,
+        url: String,
+        hint: String = "",
+        trusted: Int = 0,
+        pageUrl: String = "",
+        mimeType: String = "",
+        headers: Map<String, String> = emptyMap(),
+    ) {
+        if (tabId < 0 || url.length > 4096 || !url.startsWith("http")) return
+        // YouTube/adaptive streams: many segment requests share one itag -
+        // keep ONE candidate per quality, or the list fills with duplicates.
+        val yk = ytKey(url)
+        if (yk != null) {
+            // Keep the newest signed URL for this quality. Tokens rotate often,
+            // so replacing the old candidate is safer than keeping its first URL.
+            offer(
+                tabId,
+                ytCandidate(url).copy(
+                    pageUrl = pageUrl,
+                    mimeType = mimeType,
+                    headers = headers,
+                )
+            )
+            return
+        }
+        val kind = classify(url, trusted != 0, mimeType) ?: return
+        val label = mediaLabel(url, hint, mimeType, kind)
+        offer(
+            tabId,
+            Candidate(
+                url = url,
+                kind = kind,
+                label = label,
+                pageUrl = pageUrl,
+                mimeType = mimeType,
+                headers = headers,
+            )
+        )
+    }
+
+    fun offer(tabId: Int, raw: Candidate) {
+        if (tabId < 0 || isLikelySegment(raw.url)) return
+        val c = raw.copy(
+            groupKey = raw.groupKey.ifBlank { streamGroup(raw.url, raw.kind) },
+            label = raw.label.trim().ifBlank {
+                mediaLabel(raw.url, raw.sourceHint, raw.mimeType, raw.kind)
+            },
+        )
+        val map = byTab.getOrPut(tabId) {
+            Collections.synchronizedMap(LinkedHashMap())
+        }
+        synchronized(map) {
+            // Master playlists are the user-facing stream. Different signed
+            // query strings for the same master URL must not create duplicate rows.
+            val key = if (c.kind == Kind.HLS && c.isMaster) {
+                "master|" + streamGroup(c.url, c.kind)
+            } else {
+                candidateIdentity(c)
+            }
+            if (map.size >= MAX_CANDIDATES && !map.containsKey(key)) {
+                val stale = map.entries.firstOrNull { !isYouTubeStream(it.value.url) }?.key
+                if (stale != null) map.remove(stale) else return
+            }
+            map[key] = c
+        }
+        main.post { onChanged?.invoke() }
+    }
+
+    fun clearTab(tabId: Int) {
+        if (tabId < 0) return
+        if (byTab.remove(tabId) != null) main.post { onChanged?.invoke() }
+    }
+
+    fun forTab(tabId: Int): List<Candidate> {
+        val map = byTab[tabId] ?: return emptyList()
+        synchronized(map) {
+            val all = map.values.toList()
+            val masters = all.filter { it.kind == Kind.HLS && it.isMaster }
+            // A master playlist is the complete stream. Its child media
+            // playlists/variants are implementation details, not separate videos.
+            val visible = all.filter { candidate ->
+                candidate.kind != Kind.HLS ||
+                    candidate.isMaster ||
+                    masters.none { master -> hlsFamily(master) == hlsFamily(candidate) }
+            }
+            return visible.sortedWith(
+                compareByDescending<Candidate> { candidatePriority(it) }
+                    .thenByDescending { it.size }
+                    .thenByDescending { it.seenAt }
+            )
+        }
+    }
+
+    private fun candidatePriority(candidate: Candidate): Int {
+        val manifest = candidate.kind == Kind.HLS || candidate.kind == Kind.DASH
+        return when {
+            manifest && candidate.isMaster -> 100
+            manifest -> 85
+            mediaType(candidate) == MediaType.AUDIO && candidate.label.contains("with sound") -> 80
+            mediaType(candidate) == MediaType.VIDEO -> 70
+            candidate.size > 0 -> 60
+            else -> 50
+        }
+    }
+
+    fun mediaType(candidate: Candidate): MediaType {
+        val mime = candidate.mimeType.lowercase()
+        val label = candidate.label.lowercase()
+        return when {
+            mime.startsWith("audio/") || "audio only" in label -> MediaType.AUDIO
+            mime.startsWith("video/") || "video" in label || "with sound" in label -> MediaType.VIDEO
+            else -> MediaType.OTHER
+        }
+    }
+
+    /** Best pick: a stream if one exists, else the most file-like candidate. */
+    fun best(tabId: Int): Candidate? {
+        val list = forTab(tabId)
+        return list.firstOrNull { (it.kind == Kind.HLS || it.kind == Kind.DASH) && it.isMaster }
+            ?: list.firstOrNull { it.kind == Kind.HLS }
+            ?: list.firstOrNull { it.kind == Kind.DASH }
+            ?: list.firstOrNull { it.kind == Kind.FILE && it.label.contains("with sound") }
+            ?: list.firstOrNull { it.kind == Kind.FILE && it.size > 0 }
+            ?: list.firstOrNull { it.kind == Kind.FILE }
+            ?: list.firstOrNull()
+    }
+
+    // ---------- layer 1: the site's own download button ----------
+
+    /**
+     * DownloadListener hook — the site handed us a download (Content-Disposition
+     * or a:download). This IS the one tap: start it immediately with the browser
+     * session attached, and also register it as a candidate for re-downloads.
+     */
+    fun onSiteDownload(
+        tabId: Int,
+        url: String,
+        contentDisposition: String?,
+        mime: String?,
+        contentLength: Long,
+        pageUrl: String?,
+        userAgent: String? = null,
+    ) {
+        if (!url.startsWith("http")) return // blob:/data: handled by the caller
+        val name = dispositionNameRe.find(contentDisposition ?: "")
+            ?.value?.substringAfter('=')?.trim()?.trim('"')
+            ?: labelFromUrl(url)
+        val kind = classify(url, mimeType = mime.orEmpty()) ?: Kind.FILE
+        val c = Candidate(
+            url = url,
+            kind = kind,
+            label = name,
+            pageUrl = pageUrl ?: "",
+            size = contentLength,
+            mimeType = mime.orEmpty(),
+            headers = userAgent?.let { mapOf("User-Agent" to it) } ?: emptyMap(),
+        )
+        offer(tabId, c)
+        toast("Downloading: " + name.take(60))
+        download(tabId, c)
+    }
+
+    // ---------- the actual download ----------
+
+    fun sameResource(a: Candidate, b: Candidate): Boolean {
+        return candidateIdentity(a) == candidateIdentity(b) ||
+            (a.kind == b.kind && a.label.equals(b.label, ignoreCase = true))
+    }
+
+    private suspend fun refreshCandidate(
+        tabId: Int,
+        old: Candidate,
+    ): EngineRepo.RefreshedDownload? {
+        val startedAt = System.currentTimeMillis()
+        val tab = TabManager.all().firstOrNull { it.id == tabId } ?: return null
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            tab.webView.reload()
+        }
+        kotlinx.coroutines.delay(7000)
+        val fresh = forTab(tabId).firstOrNull {
+            sameResource(old, it) && it.url != old.url && it.seenAt >= startedAt
+        } ?: return null
+        return EngineRepo.RefreshedDownload(
+            url = fresh.url,
+            headers = EngineRepo.webHeaders(
+                fresh.pageUrl.ifBlank { old.pageUrl }.ifBlank { fresh.url },
+                fresh.url,
+            ).toMutableMap().apply { putAll(fresh.headers) },
+            downloadPage = fresh.pageUrl.ifBlank { old.pageUrl },
+        )
+    }
+
+    private fun installBrowserRefresh(tabId: Int, old: Candidate, id: Long) {
+        if (id < 0) return
+        EngineRepo.installRefreshProvider(id) { refreshCandidate(tabId, old) }
+    }
+
+    fun download(tabId: Int, c: Candidate) {
+        scope.launch {
+            runCatching {
+                val headers = EngineRepo.webHeaders(
+                    c.pageUrl.ifBlank { c.url },
+                    c.url,
+                ).toMutableMap().apply { putAll(c.headers) }
+                when (c.kind) {
+                    Kind.FILE -> {
+                        // Do not probe signed YouTube URLs: the extra ranged
+                        // request can invalidate the token before the real
+                        // transfer starts. The engine validates the response.
+                        val id = EngineRepo.addAndStart(
+                            c.url,
+                            preferredName = c.label,
+                            headers = headers,
+                            downloadPage = c.pageUrl,
+                        )
+                        installBrowserRefresh(tabId, c, id)
+                    }
+                    Kind.HLS -> {
+                        val (target, ext) = resolveHls(c.url, headers)
+                        val name = c.label.substringBeforeLast('.') + ext
+                        EngineRepo.addHlsAndStart(target, name, headers)
+                    }
+                    Kind.DASH -> {
+                        val id = EngineRepo.addAndStart(
+                            c.url,
+                            preferredName = c.label,
+                            streamMode = true,
+                            headers = headers,
+                            downloadPage = c.pageUrl,
+                        )
+                        installBrowserRefresh(tabId, c, id)
+                    }
+                }
+            }.onFailure {
+                main.post {
+                    toast("Download not started: " + (it.message ?: it.javaClass.simpleName))
+                }
+            }
+        }
+    }
+
+    /** Returns a named refusal if YouTube proves this link is a stub/dead,
+     *  or null when the stream looks real (or the probe itself failed). */
+    private fun ytStubError(url: String, headers: Map<String, String>): String? {
+        return try {
+            val req = Request.Builder().url(url).apply {
+                headers.forEach { (k, v) -> header(k, v) }
+                header("Range", "bytes=0-1")
+            }.build()
+            http.newCall(req).execute().use { resp ->
+                when {
+                    resp.code == 401 || resp.code == 403 || resp.code == 410 ->
+                        "YouTube refused this stream link (HTTP " + resp.code +
+                            ") - links expire fast. Reopen the video, play 5 seconds, then tap Media again."
+                    resp.isSuccessful -> {
+                        val type = resp.header("Content-Type").orEmpty().lowercase()
+                        val total = resp.header("Content-Range")
+                            ?.substringAfter('/')?.toLongOrNull()
+                            ?: resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                        if ((type.startsWith("video/") || type.startsWith("audio/")) && total > 16384L) null
+                        else if (total in 1..16384L || type.startsWith("text/"))
+                            "YouTube sent only " + (if (total > 0) "$total B" else "an error page") +
+                                " - that is a stub, not the video. Play the video a few seconds, then tap Media again."
+                        else null
+                    }
+                    else -> null
+                }
+            }
+        } catch (t: Throwable) {
+            null // probe itself failed — never block a possibly-good download
+        }
+    }
+
+    /**
+     * HLS: fetch the (tiny) playlist; if it is a master playlist, resolve the
+     * highest-bandwidth variant; tell TS from fMP4 by EXT-X-MAP.
+     */
+    fun resolveHlsForEngine(url: String, headers: Map<String, String>): Pair<String, String> =
+        resolveHls(url, headers, preferVariant = true)
+
+    private fun resolveHls(
+        url: String,
+        headers: Map<String, String>,
+        preferVariant: Boolean = false,
+    ): Pair<String, String> {
+        val first = fetchText(url, headers)
+        // A master playlist with EXT-X-MEDIA renditions owns alternate audio.
+        // Picking only its highest video variant silently drops that audio, so
+        // hand the complete master to NRE/FFmpeg instead.
+        // A master playlist can contain several video qualities and alternate
+        // audio. Let the proven stream core choose/mux the tracks instead of
+        // silently downloading only one child playlist.
+        if (first.contains("#EXT-X-STREAM-INF")) {
+            if (!preferVariant) return url to ".mp4"
+            val variant = pickVariant(first, url)
+                ?: throw IllegalStateException("HLS master has no downloadable variant")
+            val variantText = fetchText(variant, headers)
+            return variant to if (variantText.contains("#EXT-X-MAP")) ".mp4" else ".ts"
+        }
+        val variant = pickVariant(first, url)
+        val mediaUrl = variant ?: url
+        val text = if (variant != null) fetchText(mediaUrl, headers) else first
+        val ext = if (text.contains("#EXT-X-MAP")) ".mp4" else ".ts"
+        return mediaUrl to ext
+    }
+
+    private fun fetchText(url: String, headers: Map<String, String>): String {
+        val req = Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+        }.build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IllegalStateException("server refused the stream (HTTP " + resp.code + ")")
+            }
+            return resp.body?.string() ?: ""
+        }
+    }
+
+    private fun pickVariant(playlistText: String, baseUrl: String): String? {
+        if (!playlistText.contains("#EXT-X-STREAM-INF")) return null
+        var best: String? = null
+        var bestBw = -1L
+        var bw = -1L
+        var expect = false
+        for (raw in playlistText.lineSequence()) {
+            val l = raw.trim()
+            when {
+                l.startsWith("#EXT-X-STREAM-INF") -> {
+                    bw = Regex("BANDWIDTH=([0-9]+)").find(l)
+                        ?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                    expect = true
+                }
+                expect && l.isNotEmpty() && !l.startsWith("#") -> {
+                    if (bw > bestBw) {
+                        bestBw = bw
+                        best = l
+                    }
+                    expect = false
+                }
+            }
+        }
+        return best?.let { runCatching { URI(baseUrl).resolve(it)?.toString() }.getOrNull() }
+    }
+
+    // ---------- helpers ----------
+
+    private fun mediaLabel(
+        url: String,
+        hint: String,
+        mimeType: String,
+        kind: Kind,
+    ): String {
+        val mime = mimeType.lowercase()
+        val site = MediaSiteExtractor.siteLabel(pageUrlForLabel(url, hint))
+        val prefix = if (site.isBlank()) "" else "$site "
+        return when {
+            kind == Kind.HLS -> prefix + "HLS stream"
+            kind == Kind.DASH -> prefix + "DASH stream"
+            mime.startsWith("video/") -> prefix + "Video stream"
+            mime.startsWith("audio/") -> prefix + "Audio stream"
+            else -> prefix + labelFromUrl(url).ifBlank { hint.ifBlank { "media" } }
+        }
+    }
+
+    private fun pageUrlForLabel(url: String, hint: String): String {
+        return if (hint.startsWith("http")) hint else url
+    }
+
+    fun labelFromUrl(url: String): String {
+        return runCatching {
+            val path = URI(url).path.orEmpty()
+            val name = path.substringAfterLast('/')
+            java.net.URLDecoder.decode(name, "UTF-8")
+        }.getOrDefault("").trim().ifBlank { "media" }
+    }
+
+    private fun toast(msg: String) {
+        main.post {
+            runCatching {
+                Toast.makeText(appContext, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+
+
+

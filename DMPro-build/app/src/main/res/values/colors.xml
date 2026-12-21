@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0B1118</color>
+    <color name="surface">#141E28</color>
+    <color name="surface2">#223140</color>
+    <color name="line">#3B5062</color>
+    <color name="text">#F4F8FC</color>
+    <color name="textDim">#A8B7C6</color>
+    <color name="amber">#FFC24A</color>
+    <color name="amberDim">#D99B2D</color>
+</resources>
+
+
+
+
