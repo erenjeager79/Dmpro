@@ -90,9 +90,18 @@ existing JS bridge, HLS variants were already parsed by `MediaProbe`, and
 auto-pair reuses existing engine paths. Probe caps (64/tab, 256 KB) and
 SpeedPass2 S7 limits unchanged.
 
-## Verification (filled after CI)
+## Verification
 
-- CI run: _pending_
-- APK sha256 / size: _pending_
-- Tests: `MediaIdentityTest` fixture suite (screenshot-URL reconstructions,
-  identity churn, itag/type/quality/duration/naming cases) — _pending_
+- CI runs: `50904307838` failed (local-fun scope, F-11 picker declared after
+  `render()`), `50904712669` failed (`segmentDetection`, F-17), **`50905341674`
+  SUCCESS** — unit tests + compile + APK build + delivery, all green.
+- Tests: `MediaIdentityTest` (19 tests: screenshot reconstructions, identity
+  churn, segments, itag/type/quality/duration/naming) green in CI.
+- APK: `DMPro-v3.9.9-sniff1.apk`, 24,495,817 bytes, sha256
+  `afe3365fc809734936a28275652b919a83f387b0b06bf9561132c4030f795f4f`
+  (Drive checksum matches local). Zip integrity OK; `MediaIdentity`,
+  `onMediaRich`, picker strings confirmed inside dex.
+- Drive: https://drive.google.com/file/d/1MuEHXfwFp597z33Nw5sSDlLFyx6DKl5X/view?usp=drivesdk
+- On-device confirmation still pending (owner test script in the delivery
+  message): same-page sheet before/after, HLS long-press picker, video-only
+  pair-merge toast.
