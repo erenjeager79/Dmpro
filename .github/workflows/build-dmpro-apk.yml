@@ -24,20 +24,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # GitHub ubuntu runners ship the Android SDK + sdkmanager at
+      # $ANDROID_HOME. Use it directly: android-actions/setup-android@v3
+      # broke under the Node 24 runner runtime (run 50890877751).
       - name: Install SDK components (compileSdk 37.1)
         run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          sdkmanager --version
           yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-37.1" || true
-          sdkmanager "platforms;android-37" || true
-          sdkmanager "build-tools;37.0.0" || true
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" || sdkmanager "platforms;android-37" "build-tools;37.0.0"
+          ls "$ANDROID_HOME/platforms"
 
       - name: Generate signing keystore (gitignored in repo)
         run: |
