@@ -1,0 +1,68 @@
+# SpeedPass2 M2: reproducible DMPro APK build.
+# The repo intentionally contains no signing keystore (*.keystore is
+# gitignored), so CI generates the project-local debug key the gradle
+# signing config expects (store/key password "android", alias
+# "androiddebugkey") inside the runner. CONSEQUENCE: this APK is signed
+# with a fresh key — it will NOT install over a DMPro build signed with
+# the owner's original key; uninstall first.
+name: Build DMPro APK
+
+on:
+  push:
+    branches: ["arena/ff0783a9-dmpro", "main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK components (compileSdk 37.1)
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "platforms;android-37.1" || true
+          sdkmanager "platforms;android-37" || true
+          sdkmanager "build-tools;37.0.0" || true
+
+      - name: Generate signing keystore (gitignored in repo)
+        run: |
+          mkdir -p DMPro-build/signing
+          keytool -genkeypair \
+            -keystore DMPro-build/signing/debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Android Debug,O=DMPro,C=IN"
+
+      - name: Build debug APK
+        working-directory: DMPro-build
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Name the APK
+        run: |
+          cp DMPro-build/app/build/outputs/apk/debug/app-debug.apk \
+             DMPro-build/DMPro-v3.9.8-speedpass2.apk
+          ls -lh DMPro-build/DMPro-v3.9.8-speedpass2.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DMPro-v3.9.8-speedpass2
+          path: DMPro-build/DMPro-v3.9.8-speedpass2.apk
+          if-no-files-found: error

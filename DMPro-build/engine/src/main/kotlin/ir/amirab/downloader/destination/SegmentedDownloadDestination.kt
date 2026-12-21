@@ -129,7 +129,7 @@ class SegmentedDownloadDestination(
         }
         val totalLength = sources.sumOf { it.length() }
         var totalWritten = 0L
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val buffer = ByteArray(256 * 1024) // SpeedPass2 S8: was DEFAULT_BUFFER_SIZE (8KB)
         var percent = 0
         val staging = File(destination.parentFile, destination.name + ".dmpro-part")
         try {

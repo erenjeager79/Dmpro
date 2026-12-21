@@ -16,11 +16,16 @@ object ConnectionPolicy {
             return 1
         }
 
+        // SpeedPass2 S1: size-based START count (this function existed but
+        // was never called — everything started at 4). The engine falls
+        // back to a single part when the server lacks Range support, so
+        // starting wide on large files cannot corrupt anything.
         return when {
-            size < 2L * MB -> 1
-            size < 8L * MB -> 2
-            size < 128L * MB -> 4
-            else -> 8
+            size < 4L * MB -> 2
+            size < 16L * MB -> 4
+            size < 64L * MB -> 8
+            size < 256L * MB -> 12
+            else -> AUTO_MAX
         }
     }
 

@@ -14,6 +14,7 @@ import ir.amirab.downloader.downloaditem.DownloadStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel // SpeedPass2 S6
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -27,6 +28,7 @@ class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile private var loopRunning = false // SpeedPass2 S6: one polling loop per service, not per start
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,20 +41,31 @@ class DownloadService : Service() {
         }
         startForeground(1, buildNotification("Working…"))
         acquireLocks()
+        // SpeedPass2 S6: onStartCommand fires on EVERY startService() call
+        // (i.e. every download start) — without this guard each call added
+        // another permanent polling loop.
+        if (loopRunning) return START_STICKY
+        loopRunning = true
         scope.launch {
+            var lastText = ""
             while (true) {
                 val items = runCatching { EngineRepo.dlDb.getAll() }.getOrDefault(emptyList())
                 val active = items.count {
                     it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Added
                 } + StreamJobRegistry.activeCount() + StreamJobRegistry.queuedCount()
                 if (active == 0) {
+                    loopRunning = false
                     releaseLocks()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     break
                 }
-                nm.notify(1, buildNotification("$active downloading"))
-                delay(1000)
+                val text = "$active downloading"
+                if (text != lastText) {
+                    lastText = text
+                    nm.notify(1, buildNotification(text))
+                }
+                delay(2000) // SpeedPass2 S6: was 1000 — the notification does not need 1Hz
             }
         }
         return START_STICKY
@@ -90,6 +103,8 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        loopRunning = false
+        scope.cancel()
         releaseLocks()
         super.onDestroy()
     }

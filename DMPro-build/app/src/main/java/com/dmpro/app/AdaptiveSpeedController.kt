@@ -10,11 +10,11 @@ class AdaptiveSpeedController {
             1, 2, 4, 8, 12, 16
         )
 
-        private const val WINDOW_MS = 6000L
-        private const val COOLDOWN_MS = 12000L
+        private const val WINDOW_MS = 3000L // SpeedPass2 S2: was 6000 — ramp twice as fast
+        private const val COOLDOWN_MS = 4000L // SpeedPass2 S2: was 12000
         private const val THROTTLE_MS = 30000L
 
-        private const val REQUIRED_GAIN = 1.10
+        private const val REQUIRED_GAIN = 1.05 // SpeedPass2 S2: was 1.10
         private const val SIGNIFICANT_DROP = 0.75
     }
 
@@ -275,7 +275,7 @@ class AdaptiveSpeedController {
         val estimatedRemainingSeconds =
             remaining.toDouble() / speed
 
-        if (estimatedRemainingSeconds < 12.0) {
+        if (estimatedRemainingSeconds < 5.0) { // SpeedPass2 S2: was 12.0
             return null
         }
 

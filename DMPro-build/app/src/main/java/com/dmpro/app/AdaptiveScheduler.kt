@@ -39,7 +39,11 @@ object AdaptiveScheduler {
 
     fun hostN(link: String): Int? = memory[hostOf(link)]?.takeIf { it in VALID_CONNECTIONS }
 
-    fun initialN(): Int = 4
+    fun initialN(): Int = 8
+
+    /** Size-aware start count: big files begin wide instead of ramping. */
+    fun initialN(sizeBytes: Long): Int =
+        if (sizeBytes > 0L) ConnectionPolicy.initial(sizeBytes, true) else initialN()
 
     fun isManual(id: Long): Boolean = manualConnections.containsKey(id)
 
@@ -155,6 +159,12 @@ object AdaptiveScheduler {
             availableBudget = budget,
         )
         if (maximum <= 0) return null
+
+        // SpeedPass2 S1 fast-path: jump straight to the size-based start
+        // count instead of spending the first minute at 4 connections
+        // while the measuring controller slowly ramps up.
+        val desiredInitial = ConnectionPolicy.initial(contentLength, true).coerceAtMost(maximum)
+        if (activeParts < desiredInitial) return desiredInitial
 
         val monitor = monitorFor(id)
         monitor.update(usefulDownloadedBytes, contentLength)

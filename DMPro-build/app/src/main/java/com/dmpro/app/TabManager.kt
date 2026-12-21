@@ -304,7 +304,12 @@ object TabManager {
 
     fun switchTab(id: Int) {
         val tab = tabs[id] ?: return
-        if (activeId != id) activeId?.let { rememberActive(it) }
+        // SpeedPass2 B1: the outgoing tab stops rendering/timers/media —
+        // background tabs must not burn CPU/bandwidth away from downloads.
+        if (activeId != id) {
+            activeId?.let { rememberActive(it) }
+            tabs[activeId]?.webView?.onPause()
+        }
         // detach the old webview (keep its instance + state), attach the new one
         container.removeAllViews()
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
@@ -316,6 +321,7 @@ object TabManager {
             )
         )
         activeId = id
+        tab.webView.onResume()
         rememberActive(id)
         scheduleSessionSave()
         onStateChanged?.invoke()
@@ -573,11 +579,13 @@ object TabManager {
     /** Browser leaves the screen: detach but NEVER destroy (requirement 5). */
     fun detachActive() {
         val tab = current() ?: return
+        tab.webView.onPause() // SpeedPass2 B1: hidden panel => frozen page
         (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
     }
 
     fun attachActive() {
         val tab = current() ?: return
+        tab.webView.onResume() // SpeedPass2 B1
         if (tab.webView.parent == null) {
             container.addView(
                 tab.webView,
@@ -587,6 +595,15 @@ object TabManager {
                 )
             )
         }
+    }
+
+    /** SpeedPass2 B1: app backgrounded — freeze the visible WebView too. */
+    fun pauseActive() {
+        runCatching { current()?.webView?.onPause() }
+    }
+
+    fun resumeActive() {
+        runCatching { current()?.webView?.onResume() }
     }
 
     @SuppressLint("SetJavaScriptEnabled")

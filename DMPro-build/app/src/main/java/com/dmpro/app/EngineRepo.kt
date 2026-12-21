@@ -152,7 +152,7 @@ object EngineRepo {
         partDb = CachedPartDb(PartListFileStorage(File(metaDir, "parts").apply { mkdirs() }, saver))
 
         val settings = ir.amirab.downloader.DownloadSettings().apply {
-            defaultThreadCount = 4
+            defaultThreadCount = 8 // SpeedPass2 S1: fallback when no preferred count is set (was 4)
         }
 
         // OkHttp default maxRequestsPerHost is 5 — it would silently cap parallel
@@ -163,15 +163,15 @@ object EngineRepo {
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS) // SpeedPass2 S4: fail dead connections fast (was 30)
+            .readTimeout(30, TimeUnit.SECONDS) // SpeedPass2 S4: was 60 — a stalled part held its slot for a minute
+            .writeTimeout(30, TimeUnit.SECONDS) // SpeedPass2 S4: was 60
             .retryOnConnectionFailure(true)
             .dispatcher(Dispatcher().apply {
                 maxRequests = 256
                 maxRequestsPerHost = 256
             })
-            .connectionPool(okhttp3.ConnectionPool(64, 5, TimeUnit.MINUTES))
+            .connectionPool(okhttp3.ConnectionPool(128, 5, TimeUnit.MINUTES)) // SpeedPass2 S4: was 64
             .build()
 
         val client = OkHttpHttpDownloaderClient(

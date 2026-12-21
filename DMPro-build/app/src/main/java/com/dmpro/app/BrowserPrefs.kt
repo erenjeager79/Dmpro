@@ -20,6 +20,14 @@ object BrowserPrefs {
     private const val KEY_ADBLOCK_MODE = "adblock_mode"
     private const val KEY_SPEED = "speed_limit_bps"
 
+    // SpeedPass2 B5: hot-path caches. adBlockOnFor/jsOnFor/protectionMode
+    // run on EVERY WebView request (IO threads) — they used to hit
+    // SharedPreferences (plus a StringSet copy + lowercase scan) each time.
+    // Invalidated by the setters below, the only writers.
+    @Volatile private var cachedAdBlockOff: Set<String>? = null
+    @Volatile private var cachedJsOff: Set<String>? = null
+    @Volatile private var cachedProtectionMode: com.dmpro.app.adblock.ProtectionMode? = null
+
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -85,13 +93,18 @@ object BrowserPrefs {
         setBool(ctx, KEY_ADBLOCK_ENABLED, enabled)
     }
 
-    fun protectionMode(ctx: Context): com.dmpro.app.adblock.ProtectionMode =
-        com.dmpro.app.adblock.ProtectionMode.fromKey(
+    fun protectionMode(ctx: Context): com.dmpro.app.adblock.ProtectionMode {
+        cachedProtectionMode?.let { return it }
+        val loaded = com.dmpro.app.adblock.ProtectionMode.fromKey(
             prefs(ctx).getString(KEY_ADBLOCK_MODE, com.dmpro.app.adblock.ProtectionMode.MID.key)
         )
+        cachedProtectionMode = loaded
+        return loaded
+    }
 
     fun setProtectionMode(ctx: Context, mode: com.dmpro.app.adblock.ProtectionMode) {
         prefs(ctx).edit().putString(KEY_ADBLOCK_MODE, mode.key).apply()
+        cachedProtectionMode = null
     }
 
     /** ALL | NO_THIRD | NONE */
@@ -103,13 +116,18 @@ object BrowserPrefs {
     }
 
     // ---------- per-site switches ----------
-    fun jsOffHosts(ctx: Context): Set<String> =
-        prefs(ctx).getStringSet("js_off_hosts", emptySet()) ?: emptySet()
+    fun jsOffHosts(ctx: Context): Set<String> {
+        cachedJsOff?.let { return it }
+        val loaded = prefs(ctx).getStringSet("js_off_hosts", emptySet()) ?: emptySet()
+        cachedJsOff = loaded
+        return loaded
+    }
 
     fun setJsForSite(ctx: Context, host: String, on: Boolean) {
         val set = jsOffHosts(ctx).toMutableSet()
         if (on) set.remove(host) else set.add(host)
         prefs(ctx).edit().putStringSet("js_off_hosts", set).apply()
+        cachedJsOff = null
     }
 
     fun jsOnFor(ctx: Context, url: String?): Boolean {
@@ -172,16 +190,21 @@ object BrowserPrefs {
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
 
-    fun adBlockOffHosts(ctx: Context): Set<String> =
-        (prefs(ctx).getStringSet(KEY_ADBLOCK_OFF, emptySet()) ?: emptySet())
+    fun adBlockOffHosts(ctx: Context): Set<String> {
+        cachedAdBlockOff?.let { return it }
+        val loaded = (prefs(ctx).getStringSet(KEY_ADBLOCK_OFF, emptySet()) ?: emptySet())
             .mapNotNull { it.lowercase().removePrefix("www.").takeIf(String::isNotBlank) }
             .toSet()
+        cachedAdBlockOff = loaded
+        return loaded
+    }
 
     fun setAdBlockForSite(ctx: Context, host: String, on: Boolean) {
         val normalized = host.lowercase().removePrefix("www.")
         val set = adBlockOffHosts(ctx).toMutableSet()
         if (on) set.remove(normalized) else set.add(normalized)
         prefs(ctx).edit().putStringSet(KEY_ADBLOCK_OFF, set).apply()
+        cachedAdBlockOff = null
     }
 
     fun adBlockOnFor(ctx: Context, url: String?): Boolean {

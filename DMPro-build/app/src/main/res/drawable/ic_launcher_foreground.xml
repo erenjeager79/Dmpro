@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SpeedPass2 M1: launcher foreground — DMPro download arrow in a 108dp
+     adaptive-icon canvas, scaled to the safe zone (66/108). Dark navy
+     glyph (same path as ic_download) on the amber adaptive background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:pivotX="12"
+        android:pivotY="12">
+        <path
+            android:fillColor="@color/bg"
+            android:pathData="M11,4h2v8.2l3.1,-3.1 1.4,1.4L12,16.1 6.5,10.5l1.4,-1.4L11,12.2zM5,18h14v2H5z" />
+    </group>
+</vector>

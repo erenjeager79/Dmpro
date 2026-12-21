@@ -15,12 +15,20 @@ class DownloadListFileStorage(
 
     private val fileLocks = SuspendLockList<Long>()
 
+    // SpeedPass2 S5: getAll() is polled every 1-2s by the UI + service;
+    // re-parsing every JSON from flash each time competed with download
+    // writes. Cached here and invalidated by every write through this
+    // instance (add/update/removeById below — the only writers).
+    @Volatile
+    private var allCache: List<IDownloadItem>? = null
+
     fun getDownloadItemFile(id: Long): File {
         return downloadListFolder.resolve("$id.json")
     }
 
     override suspend fun getAll(): List<IDownloadItem> {
-        return withContext(Dispatchers.IO) {
+        allCache?.let { return it }
+        val loaded = withContext(Dispatchers.IO) {
             val jsonExtension = ".json"
             downloadListFolder.listFiles()
                 ?.mapNotNull { file ->
@@ -31,6 +39,8 @@ class DownloadListFileStorage(
                         ?.let { get(file, it) }
                 }.orEmpty()
         }
+        allCache = loaded
+        return loaded
     }
 
     private suspend fun get(file: File, id: Long): IDownloadItem? {
@@ -58,6 +68,7 @@ class DownloadListFileStorage(
                 }
             }
         }
+        allCache = null
     }
 
     override suspend fun update(item: IDownloadItem) {
@@ -67,10 +78,12 @@ class DownloadListFileStorage(
                 fileSaver.writeObject(getDownloadItemFile(item.id), item)
             }
         }
+        allCache = null
     }
 
     override suspend fun removeById(itemId: Long) {
         getDownloadItemFile(itemId).delete()
+        allCache = null
     }
 
     override suspend fun remove(item: IDownloadItem) {

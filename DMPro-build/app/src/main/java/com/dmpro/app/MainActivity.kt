@@ -98,6 +98,11 @@ class MainActivity : ComponentActivity() {
     private val speedWindows = HashMap<Long, ArrayDeque<Pair<Long, Long>>>()
     private var lastGlobalSpeed = 0L
     private var lastClipboardUrl: String? = null
+    // SpeedPass2 B6: field-owned so onDestroy can cancel the shield ticker.
+    private val shieldHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var shieldTick: Runnable? = null
+    private var refreshBtnView: TextView? = null
+    private var tabStripSignature: String? = null
     private var isDragging = false
 
     private fun handleViewIntent(intent: android.content.Intent?) {
@@ -142,15 +147,17 @@ class MainActivity : ComponentActivity() {
                 .setPositiveButton("OK", null)
                 .show()
         }
-        val shieldHandler = android.os.Handler(android.os.Looper.getMainLooper())
-        fun tickShield() {
-            // v3.4: only repaint when the count actually changed (was
-            // re-laying-out the top bar every second)
-            val t = "Blocked ${com.dmpro.app.adblock.AdblockService.get(this).blockedTotal}"
-            if (shieldBadge.text.toString() != t) shieldBadge.text = t
-            if (!isFinishing && !isDestroyed) shieldHandler.postDelayed({ tickShield() }, 2500)
+        // SpeedPass2 B6: was a local fun + local Handler that could never
+        // be cancelled and retained the Activity after onDestroy.
+        val tick = object : Runnable {
+            override fun run() {
+                val t = "Blocked ${com.dmpro.app.adblock.AdblockService.get(this@MainActivity).blockedTotal}"
+                if (shieldBadge.text.toString() != t) shieldBadge.text = t
+                if (!isFinishing && !isDestroyed) shieldHandler.postDelayed(this, 2500)
+            }
         }
-        tickShield()
+        shieldTick = tick
+        tick.run()
         browserUrl = findViewById(R.id.browserUrl)
         webContainer = findViewById(R.id.webContainer)
         startPage = findViewById(R.id.startPage)
@@ -378,6 +385,7 @@ class MainActivity : ComponentActivity() {
         refreshTopBar()
         refreshMediaBar()
         applyAdaptiveLayout()
+        lifecycleScope.launch { render() } // SpeedPass2 B3: refresh now that panel is visible
     }
 
     /** Expanded landscape (Pad 6): downloads open BESIDE the browser. */
@@ -543,7 +551,7 @@ class MainActivity : ComponentActivity() {
     private fun refreshBrowserChrome() {
         val tab = TabManager.current() ?: return
         // v3.7: Stop/Refresh icon follows load state
-        val refreshBtn = findViewById<TextView>(R.id.btnRefresh)
+        val refreshBtn = refreshBtnView ?: findViewById<TextView>(R.id.btnRefresh).also { refreshBtnView = it } // SpeedPass2 B6
         val wantIcon = if (tab.progress in 1..99) R.drawable.ic_close else R.drawable.ic_refresh
         if (refreshBtn.tag != wantIcon) {
             refreshBtn.setCompoundDrawablesWithIntrinsicBounds(wantIcon, 0, 0, 0)
@@ -574,6 +582,13 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshTabStrip() {
         if (::tabsBtn.isInitialized) tabsBtn.text = "Tabs " + TabManager.all().size
+        // SpeedPass2 B2: onStateChanged also fires on mere progress —
+        // rebuilding every chip + re-scaling favicons each tick flickered.
+        val sig = TabManager.all().joinToString("|") {
+            "${it.id}:${it.title}:${it.id == TabManager.activeId}:${it.favicon != null}"
+        }
+        if (sig == tabStripSignature && tabStrip.childCount > 0) return
+        tabStripSignature = sig
         tabStrip.removeAllViews()
         TabManager.all().forEach { tab ->
             val chip = TextView(this)
@@ -647,7 +662,7 @@ class MainActivity : ComponentActivity() {
         rail.visibility = if (w >= 600) View.VISIBLE else View.GONE
         refreshTopBar()
         val compactHeight = h < 480
-        val barH = dp(if (compactHeight) 40 else 46)
+        val barH = dp(if (compactHeight) 44 else 48) // SpeedPass2 B4: 48dp touch target (was 40/46)
         listOf(btnBack, btnForward).forEach {
             it.layoutParams = it.layoutParams.apply { height = barH }
         }
@@ -661,7 +676,7 @@ class MainActivity : ComponentActivity() {
         runCatching {
             val strip = findViewById<View>(R.id.statusStrip)
             strip.layoutParams = strip.layoutParams.apply {
-                height = dp(if (compactHeight) 40 else 46)
+                height = dp(if (compactHeight) 44 else 48) // SpeedPass2 B4
             }
         }
         val panelPad = dp(when { w >= 840 -> 24; w >= 600 -> 16; else -> 10 })
@@ -671,6 +686,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        shieldTick?.let { shieldHandler.removeCallbacks(it) }
+        suggestHandler.removeCallbacksAndMessages(null)
         TabManager.saveSession()
         // v3.5: Clear on exit (only on a real finish, not rotation)
         if (isFinishing && BrowserPrefs.clearOnExit(this)) {
@@ -2676,7 +2693,10 @@ class MainActivity : ComponentActivity() {
             val queryOk = dlQuery.isEmpty() || row.name.contains(dlQuery, ignoreCase = true)
             statusOk && queryOk
         }
-        if (!isDragging) adapter.submit(display)
+        // SpeedPass2 B3: downloads panel hidden => skip adapter/chips/path
+        // work entirely; the status strip below still updates every poll.
+        val dlPanelVisible = downloadsPanel.visibility == View.VISIBLE
+        if (!isDragging && dlPanelVisible) adapter.submit(display)
 
         // status strip (item 18: live speed + sparkline, honest numbers)
         lastGlobalSpeed = globalSpeed
@@ -2689,19 +2709,22 @@ class MainActivity : ComponentActivity() {
         val doneCount = rows.count { it.status == DownloadStatus.Completed }
         val pausedCount = rows.count { it.status == DownloadStatus.Paused }
         val errorCount = rows.count { it.status == DownloadStatus.Error }
-        chipViews["ALL"]?.text = "All ${rows.size}"
-        chipViews["DOWNLOADING"]?.text = "Downloading $active"
-        chipViews["QUEUED"]?.text = "Queued $queued"
-        chipViews["PAUSED"]?.text = "Paused $pausedCount"
-        chipViews["ERROR"]?.text = "Errors $errorCount"
-        chipViews["DONE"]?.text = "Done $doneCount"
-        runCatching {
+        if (dlPanelVisible) {
+            chipViews["ALL"]?.text = "All ${rows.size}"
+            chipViews["DOWNLOADING"]?.text = "Downloading $active"
+            chipViews["QUEUED"]?.text = "Queued $queued"
+            chipViews["PAUSED"]?.text = "Paused $pausedCount"
+            chipViews["ERROR"]?.text = "Errors $errorCount"
+            chipViews["DONE"]?.text = "Done $doneCount"
+        }
+        if (dlPanelVisible) runCatching {
             findViewById<TextView>(R.id.dlTotals).text =
                 "$active active · $queued queued · $doneCount done"
         }
         activeDlCount = active
         if (::modeToggle.isInitialized && browserPanel.visibility == View.VISIBLE) styleNav()
 
+        if (dlPanelVisible) {
         EngineRepo.refreshTargetDir()
         val usingPublic = EngineRepo.usingPublicDir
         pathText.text = if (usingPublic) {
@@ -2710,6 +2733,7 @@ class MainActivity : ComponentActivity() {
             "Saving to: ${EngineRepo.targetDir.absolutePath} (limited access)"
         }
         grantButton.visibility = if (usingPublic) Button.GONE else Button.VISIBLE
+        } // SpeedPass2 B3 dlPanelVisible
     }
 
     private fun humanBytes(v: Long): String {
@@ -2725,8 +2749,14 @@ class MainActivity : ComponentActivity() {
 
     // ================= misc =================
 
+    override fun onPause() {
+        TabManager.pauseActive() // SpeedPass2 B1: freeze rendering in background
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        TabManager.resumeActive() // SpeedPass2 B1
         EngineRepo.refreshTargetDir()
         checkClipboard()
     }

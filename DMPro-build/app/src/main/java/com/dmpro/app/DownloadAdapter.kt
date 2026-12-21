@@ -42,9 +42,22 @@ class DownloadAdapter(
     private var expandedId: Long? = null
 
     fun submit(newRows: List<Row>) {
+        // SpeedPass2 B3: the 2s UI poll lands here constantly. When the
+        // list shape (ids in order) is unchanged, rebind only rows whose
+        // data-class value changed instead of invalidating everything
+        // (the old notifyDataSetChanged caused full re-layout + flicker).
+        val sameShape = rows.size == newRows.size &&
+            rows.indices.all { rows[it].id == newRows[it].id }
+        val old = rows.toList()
         rows.clear()
         rows.addAll(newRows)
-        notifyDataSetChanged()
+        if (!sameShape) {
+            notifyDataSetChanged()
+            return
+        }
+        for (i in newRows.indices) {
+            if (old[i] != newRows[i]) notifyItemChanged(i)
+        }
     }
 
     /** Item 13: drag-reorder support. */

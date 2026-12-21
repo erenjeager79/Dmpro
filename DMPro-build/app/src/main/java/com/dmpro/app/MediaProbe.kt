@@ -27,8 +27,8 @@ object MediaProbe {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val attempted = ConcurrentHashMap.newKeySet<String>()
     private val attemptsByTab = ConcurrentHashMap<Int, AtomicInteger>()
-    private const val MAX_PROBES_PER_TAB = 160
-    private const val MAX_BODY_BYTES = 768L * 1024L
+    private const val MAX_PROBES_PER_TAB = 64 // SpeedPass2 S7: was 160 — probe GETs compete with real downloads
+    private const val MAX_BODY_BYTES = 256L * 1024L // SpeedPass2 S7: was 768K
 
     private val http by lazy {
         OkHttpClient.Builder()

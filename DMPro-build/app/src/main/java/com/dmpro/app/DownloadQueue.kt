@@ -205,17 +205,23 @@ object DownloadQueue {
             scheduleWake()
             return
         }
+        // SpeedPass2 S3: slots are counted per start. The old code computed
+        // roomAvailable ONCE before the loop, so a single pump() started
+        // the entire queue at once, defeating maxActive and splitting
+        // bandwidth across every queued download simultaneously.
+        var slotsUsed = activeCount()
         while (true) {
-            val roomAvailable = activeCount() < maxActive
+            if (slotsUsed >= maxActive) return
             val nextStream = synchronized(streamQueue) {
-                if (streamQueue.isEmpty() || !roomAvailable) null else streamQueue.removeFirst()
+                if (streamQueue.isEmpty()) null else streamQueue.removeFirst()
             }
             if (nextStream != null) {
                 EngineRepo.startStreamJob(nextStream)
+                slotsUsed++
                 continue
             }
             val nextId = synchronized(queue) {
-                if (queue.isEmpty() || !roomAvailable) null else queue.removeFirst()
+                if (queue.isEmpty()) null else queue.removeFirst()
             } ?: return
             val item = EngineRepo.dlDb.getById(nextId)
             if (item == null) {
@@ -227,6 +233,7 @@ object DownloadQueue {
             }
             if (item.status == DownloadStatus.Added) {
                 EngineRepo.startNow(nextId)
+                slotsUsed++
             }
         }
     }
