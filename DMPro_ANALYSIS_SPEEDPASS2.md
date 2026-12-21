@@ -51,10 +51,28 @@ The reusable standing order is `DMPro_MASTER_PROMPT.md`.
 ## Verification (honest limits)
 
 - No JDK/Android SDK exists in this sandbox, so nothing here was compiled
-  locally. Every edit was kept mechanically simple for that reason.
-- The `build-dmpro-apk` GitHub Actions workflow is the compiler: push →
-  build → this file must be updated with the run result. APK is delivered
-  from that run's artifact.
+  locally. Every edit was kept mechanically simple for that reason, and
+  bracket-balance of every edited Kotlin file was checked against HEAD.
+  (That check caught one real self-inflicted bug before push: a trailing
+  comment in `AdaptiveSpeedController` had swallowed a `{`.)
+- The `build-dmpro-apk` GitHub Actions workflow is the compiler of
+  record. Results: run **50891431255** — BUILD SUCCESS (2m31s, first
+  green compile of all changes above); run **50892666168** — BUILD
+  SUCCESS + delivery step green. Earlier runs failed only on runner
+  tooling (setup-android@v3 under Node 24; `sdkmanager` not on PATH),
+  diagnosed via annotations and fixed by installing cmdline-tools with
+  python3 only. The probe proved curl/unzip/java/keytool were present
+  all along — `sdkmanager` was the only missing piece.
+- APK: `DMPro-v3.9.8-speedpass2.apk`, 24,478,329 bytes, SHA256
+  `c81178d5e7a4773e4d6f9f325e3e01b66910bf9571b4f8f1ab4ff4627870176f`
+  (zip integrity verified, dex + manifest + new launcher icon present).
+  Delivered to Google Drive:
+  https://drive.google.com/file/d/1fkv4n6E-JZ7V3HcsPTb40SYnUWTr8ol-/view?usp=drivesdk
+  CI commits the APK to `releases/` on the branch purely as a delivery
+  channel (the sandbox cannot download Actions artifacts); it is removed
+  from the branch tip in the cleanup commit that follows, per the repo's
+  `*.apk` gitignore convention. The Actions artifact also remains on the
+  run page for 90 days.
 - On-device test script for the owner: (1) 500MB+ file on a Range-capable
   host — watch the row show 16 conns within seconds, not a minute;
   (2) queue 5 downloads with limit 3 — only 3 run;
