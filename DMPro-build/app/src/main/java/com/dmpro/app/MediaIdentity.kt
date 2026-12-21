@@ -122,11 +122,11 @@ object MediaIdentity {
     // ---------- segments (F-04, semantics unchanged from MediaCapture) ----------
 
     private val segmentRe = Regex(
-        "(?i)(?:[.](?:ts|m4s|cmfv|cmfa)(?:[?#]|\\$)|" +
+        "(?i)(?:[.](?:ts|m4s|cmfv|cmfa)(?:[?#]|$)|" +
             "(?:^|[/_.-])(?:init|fragment|frag|chunk|segment|seg|part|sequence|seq|filesequence|media)" +
-            "(?:[-_]?[a-z]*[0-9]+)*(?:[._-]|\\$)|" +
-            "(?:^|/)[0-9]{3,}[.](?:ts|m4s|cmfv|cmfa)(?:[/?#]|\\$)|" +
-            "(?:^|[/_.-])(?:preview|sprite|thumbnail|heatmap|_tpl_|template)(?:[._-]|\\$)|" +
+            "(?:[-_]?[a-z]*[0-9]+)*(?:[._-]|$)|" +
+            "(?:^|/)[0-9]{3,}[.](?:ts|m4s|cmfv|cmfa)(?:[/?#]|$)|" +
+            "(?:^|[/_.-])(?:preview|sprite|thumbnail|heatmap|_tpl_|template)(?:[._-]|$)|" +
             "(?:^|[?&])(?:range|seq|sequence|start|end|byte|part|segment)=[^&]+)"
     )
 

@@ -57,6 +57,7 @@ slot fix, guarded/lazy startup) is untouched by design.
 | F-14 | Sniffing logic untestable | `android.net.Uri` + `Handler` init lock `MediaCapture` to Android runtime; zero tests in repo | Extract pure `MediaIdentity` (java.* only) + JUnit4 fixture tests + CI test step with annotation reporting |
 | F-15 | Stale blob toast "(v0.22)" (A8) | `TabManager` download listener copy | Honest copy; full MSE reassembly deferred (R-5) |
 | F-16 | Passive detection copy (A14) | Empty state tells user to press play + Rescan | Clearer copy (button/count already live); in-page button rejected (R-4) |
+| F-17 | Transcription bug caught by tests (SniffPass1 self-inflicted) | Moving `segmentRe` into `MediaIdentity` doubled the backslash (`\\$` in file → Java-regex literal `$`), silently killing the end-anchor branches; original `MediaCapture` regexes were correct (`\$` Kotlin escape) | Restored plain `$` anchors; `segmentDetection` fixture now pins `/123.ts`-style bare segments. Lesson: pure-logic extraction must be test-pinned — it was, and it worked |
 
 ## Rejected / deferred ideas (challenger kills)
 
