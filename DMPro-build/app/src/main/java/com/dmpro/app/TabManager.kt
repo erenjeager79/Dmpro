@@ -677,6 +677,29 @@ object TabManager {
                     mimeType = mimeType,
                 )
             }
+
+            // SniffPass1: same bridge, plus page title + media duration so
+            // rows can be named/identified like 1DM+ (no extra requests).
+            @android.webkit.JavascriptInterface
+            fun onMediaRich(
+                url: String,
+                hint: String,
+                trusted: Int,
+                mimeType: String,
+                title: String,
+                durationSec: Double,
+            ) {
+                MediaCapture.observe(
+                    findTab(wv)?.id ?: -1,
+                    url,
+                    hint,
+                    trusted,
+                    pageUrl = findTab(wv)?.url.orEmpty(),
+                    mimeType = mimeType,
+                    title = title,
+                    durationSec = if (durationSec > 0) durationSec.toLong() else -1L,
+                )
+            }
         }, "DMProMedia")
 
         // v0.21 Phase B: the site's own download button lands here — this IS
@@ -697,7 +720,7 @@ object TabManager {
                 // blob:/data: — the page holds the file in memory (MSE player)
                 Toast.makeText(
                     appContext,
-                    "In-memory (blob) file — not capturable yet (v0.22)",
+                    "In-memory (blob) stream — DMPro cannot save blob players yet; HLS/DASH/direct streams work",
                     Toast.LENGTH_SHORT
                 ).show()
             }

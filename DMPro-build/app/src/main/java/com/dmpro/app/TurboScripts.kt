@@ -29,14 +29,19 @@ object TurboScripts {
       return u.indexOf('http') === 0 && u.length <= 4096 ? u : '';
     } catch (e) { return ''; }
   }
-  function send(u, hint, force, mime) {
+  function send(u, hint, force, mime, dur) {
     try {
       u = clean(u, location.href);
       if (!u) return;
       if (JUNK.test(u)) return;
       if (!force && (!EXT.test(u) || SEG.test(u))) return;
       if (force && SEG.test(u)) return;
-      window.DMProMedia.onMedia(u, hint, force ? 1 : 0, mime || '');
+      var d = (typeof dur === 'number' && isFinite(dur) && dur > 0) ? Math.round(dur) : -1;
+      if (window.DMProMedia.onMediaRich) {
+        window.DMProMedia.onMediaRich(u, hint, force ? 1 : 0, mime || '', document.title || '', d);
+      } else {
+        window.DMProMedia.onMedia(u, hint, force ? 1 : 0, mime || '');
+      }
     } catch (e) {}
   }
   function scanText(raw, hint) {
@@ -76,9 +81,10 @@ object TurboScripts {
       var pr = window.ytInitialPlayerResponse;
       if (!pr || !pr.streamingData) return;
       var fs = (pr.streamingData.formats || []).concat(pr.streamingData.adaptiveFormats || []);
+      var dur = parseInt((pr.videoDetails && pr.videoDetails.lengthSeconds) || '0', 10) || -1;
       for (var i = 0; i < fs.length; i++) {
         var f = fs[i];
-        if (f && f.url) send(f.url, 'yt', true);
+        if (f && f.url) send(f.url, 'yt', true, '', dur);
       }
     } catch (e) {}
   }
@@ -89,10 +95,12 @@ object TurboScripts {
       for (var i = 0; i < max; i++) send(as[i].href, 'link');
       var media = document.querySelectorAll('video,audio,source,track');
       for (var j = 0; j < media.length; j++) {
-        send(media[j].src, 'media', true);
-        send(media[j].currentSrc, 'media', true);
-        send(media[j].getAttribute('data-src'), 'media', true);
-        send(media[j].getAttribute('data-file'), 'media', true);
+        var dur = -1;
+        try { if (isFinite(media[j].duration) && media[j].duration > 0) dur = media[j].duration; } catch (e) {}
+        send(media[j].src, 'media', true, '', dur);
+        send(media[j].currentSrc, 'media', true, '', dur);
+        send(media[j].getAttribute('data-src'), 'media', true, '', dur);
+        send(media[j].getAttribute('data-file'), 'media', true, '', dur);
       }
       var frames = document.querySelectorAll('iframe[src]');
       for (var fi = 0; fi < frames.length; fi++) send(frames[fi].src, 'frame');

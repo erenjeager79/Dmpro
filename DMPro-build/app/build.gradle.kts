@@ -21,8 +21,8 @@ android {
         applicationId = "com.dmpro.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 51 // SpeedPass3 hotfix
-        versionName = "3.9.8-speedpass3"
+        versionCode = 52 // SniffPass1 media sniffing
+        versionName = "3.9.9-sniff1"
     }
     // v3.5: project-local debug key (kept in signing/) so DMPro's signing
     // identity survives build-machine changes and updates always install
@@ -63,4 +63,5 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -48,6 +48,8 @@ object MediaCapture {
         val sourceHint: String = "",
         val groupKey: String = "",
         val isMaster: Boolean = false,
+        val title: String = "",
+        val durationSec: Long = -1L,
     )
 
     /** Invoked on the main thread whenever the candidate list changes. */
@@ -63,23 +65,11 @@ object MediaCapture {
     private val mediaExtRe = Regex(
         "(?i)[.](mp4|mkv|webm|avi|mov|m4v|flv|wmv|ogv|3gp|mp3|m4a|aac|flac|wav|ogg|opus|zip|rar|7z|iso|apk)([?#]|\$)"
     )
-    // Fragment segments are not user files - never offer them as downloads.
-    // Sites use .ts/.m4s chunks, init fragments, numbered paths, and signed
-    // range URLs. The shared rule is used by request capture and body probes.
-    private val segmentRe = Regex(
-        "(?i)(?:[.](?:ts|m4s|cmfv|cmfa)(?:[?#]|\$)|" +
-            "(?:^|[/_.-])(?:init|fragment|frag|chunk|segment|seg|part|sequence|seq|filesequence|media)" +
-            "(?:[-_]?[a-z]*[0-9]+)*(?:[._-]|\$)|" +
-            "(?:^|/)[0-9]{3,}[.](?:ts|m4s|cmfv|cmfa)(?:[/?#]|\$)|" +
-            "(?:^|[/_.-])(?:preview|sprite|thumbnail|heatmap|_tpl_|template)(?:[._-]|\$)|" +
-            "(?:^|[?&])(?:range|seq|sequence|start|end|byte|part|segment)=[^&]+)"
-    )
+    // Fragment-segment detection lives in MediaIdentity.isSegment (pure,
+    // unit-tested); isLikelySegment below delegates to it.
     private val dispositionNameRe = Regex("(?i)filename[*]?=[^;,]+")
 
-    fun isLikelySegment(url: String): Boolean {
-        if (isYouTubeStream(url)) return false
-        return segmentRe.containsMatchIn(url)
-    }
+    fun isLikelySegment(url: String): Boolean = MediaIdentity.isSegment(url)
 
     fun streamGroup(url: String, kind: Kind): String {
         val uri = runCatching { URI(url) }.getOrNull()
@@ -102,76 +92,22 @@ object MediaCapture {
     // ---------- classification + registry ----------
 
     /** YouTube (and clones) stream via extension-less videoplayback URLs. */
-    fun isYouTubeStream(url: String): Boolean {
-        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
-        val host = uri.host?.lowercase() ?: return false
-        val path = uri.path.orEmpty()
-        return host.endsWith("googlevideo.com") && path.contains("videoplayback")
-    }
+    fun isYouTubeStream(url: String): Boolean = MediaIdentity.isYouTubeStream(url)
 
-    private val ytItagLabels = mapOf(
-        18 to "360p (with sound)", 22 to "720p (with sound)",
-        59 to "480p (with sound)", 43 to "360p WebM (with sound)",
-        37 to "1080p (with sound)",
-        137 to "1080p video only - no sound", 136 to "720p video only - no sound",
-        135 to "480p video only - no sound", 134 to "360p video only - no sound",
-        133 to "240p video only - no sound", 160 to "144p video only - no sound",
-        248 to "1080p WebM video only - no sound", 247 to "720p WebM video only - no sound",
-        140 to "audio only (m4a)", 251 to "audio only (WebM Opus)",
-        250 to "audio only (WebM Opus)", 249 to "audio only (WebM Opus)",
-        139 to "audio only (m4a low)",
-    )
-
-    private fun ytKey(url: String): String? {
-        if (!isYouTubeStream(url)) return null
-        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return null
-        val itag = uri.getQueryParameter("itag") ?: return "yt-stream"
-        val mime = uri.getQueryParameter("mime").orEmpty()
-        return "yt|$itag|$mime"
-    }
-
+    private fun ytKey(url: String): String? = MediaIdentity.ytIdentity(url)
     private fun hlsFamily(c: Candidate): String {
         val uri = runCatching { java.net.URI(c.url) }.getOrNull()
         val parent = uri?.path.orEmpty().substringBeforeLast('/', "")
         return (c.pageUrl.ifBlank { uri?.host.orEmpty() } + "|" + parent).lowercase()
     }
 
-    private fun candidateIdentity(c: Candidate): String {
-        ytKey(c.url)?.let { return it }
-        val uri = runCatching { java.net.URI(c.url) }.getOrNull()
-        return if (uri == null) {
-            c.url.substringBefore('?').substringBefore('#').lowercase()
-        } else {
-            val stableQuery = uri.rawQuery.orEmpty()
-                .split('&')
-                .filter { part ->
-                    val key = part.substringBefore('=').lowercase()
-                    key.isNotBlank() && key !in setOf(
-                        "token", "sig", "signature", "expires", "expire", "policy",
-                        "key", "hm", "hmac", "auth", "authorization", "ip", "ua"
-                    )
-                }
-                .sorted()
-                .joinToString("&")
-            (uri.host.orEmpty().lowercase() + "|" + uri.path.orEmpty().lowercase() +
-                "|" + stableQuery)
-                .ifBlank { c.url.substringBefore('?').lowercase() }
-        }
-    }
-
+    private fun candidateIdentity(c: Candidate): String = MediaIdentity.identity(c.url)
     private fun ytCandidate(url: String): Candidate {
-        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull()
-        val itag = uri?.getQueryParameter("itag")?.toIntOrNull()
-        val mime = uri?.getQueryParameter("mime").orEmpty()
-        val size = uri?.getQueryParameter("clen")?.toLongOrNull() ?: -1L
-        val known = itag?.let { ytItagLabels[it] }
-        val label = when {
-            known != null -> "YouTube $known"
-            mime.startsWith("audio") -> "YouTube audio only"
-            mime.startsWith("video") -> "YouTube video stream"
-            else -> "YouTube stream"
-        }
-        return Candidate(url, Kind.FILE, label, pageUrl = "", size = size)
+        val mime = MediaIdentity.ytMime(url)
+        return Candidate(
+            url, Kind.FILE, MediaIdentity.ytLabel(MediaIdentity.ytItag(url), mime),
+            pageUrl = "", size = MediaIdentity.ytSize(url), mimeType = mime,
+        )
     }
 
     fun classify(
@@ -199,6 +135,8 @@ object MediaCapture {
         pageUrl: String = "",
         mimeType: String = "",
         headers: Map<String, String> = emptyMap(),
+        title: String = "",
+        durationSec: Long = -1L,
     ) {
         if (tabId < 0 || url.length > 4096 || !url.startsWith("http")) return
         // YouTube/adaptive streams: many segment requests share one itag -
@@ -207,12 +145,15 @@ object MediaCapture {
         if (yk != null) {
             // Keep the newest signed URL for this quality. Tokens rotate often,
             // so replacing the old candidate is safer than keeping its first URL.
+            val base = ytCandidate(url)
             offer(
                 tabId,
-                ytCandidate(url).copy(
+                base.copy(
                     pageUrl = pageUrl,
-                    mimeType = mimeType,
+                    mimeType = mimeType.ifBlank { base.mimeType },
                     headers = headers,
+                    title = title,
+                    durationSec = durationSec,
                 )
             )
             return
@@ -228,6 +169,8 @@ object MediaCapture {
                 pageUrl = pageUrl,
                 mimeType = mimeType,
                 headers = headers,
+                title = title,
+                durationSec = durationSec,
             )
         )
     }
@@ -255,6 +198,20 @@ object MediaCapture {
                 val stale = map.entries.firstOrNull { !isYouTubeStream(it.value.url) }?.key
                 if (stale != null) map.remove(stale) else return
             }
+            // SniffPass1 F-03: identical specific label + kind + type means
+            // the same stream whose signed URL churned past identity (the
+            // on-device duplicate rows). Keep the newest URL only. Generic
+            // placeholder labels are exempt (multi-video pages, R-3).
+            if (!MediaIdentity.isGenericLabel(c.label)) {
+                val typeNow = mediaType(c)
+                val dupes = map.entries.filter { (k, e) ->
+                    k != key && e.kind == c.kind &&
+                        e.label.equals(c.label, ignoreCase = true) &&
+                        mediaType(e) == typeNow &&
+                        (e.size == c.size || e.size < 0L || c.size < 0L)
+                }.map { it.key }
+                dupes.forEach { map.remove(it) }
+            }
             map[key] = c
         }
         main.post { onChanged?.invoke() }
@@ -277,12 +234,70 @@ object MediaCapture {
                     candidate.isMaster ||
                     masters.none { master -> hlsFamily(master) == hlsFamily(candidate) }
             }
+            val pageTitle = tabTitle(tabId)
             return visible.sortedWith(
                 compareByDescending<Candidate> { candidatePriority(it) }
                     .thenByDescending { it.size }
                     .thenByDescending { it.seenAt }
-            )
+            ).map { c ->
+                val titled = if (c.title.isBlank() && pageTitle.isNotBlank()) {
+                    c.copy(title = pageTitle)
+                } else {
+                    c
+                }
+                titled.copy(
+                    label = MediaIdentity.displayLabel(titled.title, titled.label)
+                )
+            }
         }
+    }
+
+    /** Live page title for naming ("" when unknown / still "New tab"). */
+    fun tabTitle(tabId: Int): String {
+        if (tabId < 0) return ""
+        val t = TabManager.all().firstOrNull { it.id == tabId }?.title.orEmpty()
+        return if (t.isBlank() || t == "New tab") "" else t
+    }
+
+    fun typeWord(candidate: Candidate): String = MediaIdentity.typeWord(
+        candidate.kind.name, candidate.mimeType, candidate.label, candidate.url
+    )
+
+    /** Candidate quality, normalised: raw "1280x720" becomes "720p" (F-06). */
+    fun qualityOf(candidate: Candidate): String {
+        val q = candidate.quality.trim()
+        if (q.isNotBlank()) return MediaIdentity.qualityFromWxH(q).ifBlank { q }
+        return MediaIdentity.qualityFromWxH(candidate.label, candidate.url)
+    }
+
+    /** HLS variants hidden behind a master (F-11), best quality first. */
+    fun hlsVariants(tabId: Int, master: Candidate): List<Candidate> {
+        val map = byTab[tabId] ?: return emptyList()
+        val pageTitle = tabTitle(tabId)
+        synchronized(map) {
+            return map.values
+                .filter {
+                    it.kind == Kind.HLS && !it.isMaster &&
+                        hlsFamily(it) == hlsFamily(master)
+                }
+                .sortedByDescending { variantRank(it) }
+                .map { v ->
+                    val titled = if (v.title.isBlank() && pageTitle.isNotBlank()) {
+                        v.copy(title = pageTitle)
+                    } else {
+                        v
+                    }
+                    titled.copy(
+                        label = MediaIdentity.displayLabel(titled.title, titled.label)
+                    )
+                }
+        }
+    }
+
+    private fun variantRank(v: Candidate): Int {
+        val h = MediaIdentity.heightOfWxH(v.quality)
+        if (h > 0) return h
+        return Regex("([0-9]+)").find(v.quality)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     }
 
     private fun candidatePriority(candidate: Candidate): Int {
@@ -297,15 +312,12 @@ object MediaCapture {
         }
     }
 
-    fun mediaType(candidate: Candidate): MediaType {
-        val mime = candidate.mimeType.lowercase()
-        val label = candidate.label.lowercase()
-        return when {
-            mime.startsWith("audio/") || "audio only" in label -> MediaType.AUDIO
-            mime.startsWith("video/") || "video" in label || "with sound" in label -> MediaType.VIDEO
+    fun mediaType(candidate: Candidate): MediaType =
+        when (MediaIdentity.mediaTypeOf(candidate.mimeType, candidate.label, candidate.url)) {
+            "AUDIO" -> MediaType.AUDIO
+            "VIDEO" -> MediaType.VIDEO
             else -> MediaType.OTHER
         }
-    }
 
     /** Best pick: a stream if one exists, else the most file-like candidate. */
     fun best(tabId: Int): Candidate? {
@@ -392,37 +404,35 @@ object MediaCapture {
     fun download(tabId: Int, c: Candidate) {
         scope.launch {
             runCatching {
+                // SniffPass1: compose the titled display label once. Idempotent
+                // for sheet candidates (already composed by forTab).
+                val named = c.copy(
+                    label = MediaIdentity.displayLabel(
+                        c.title.ifBlank { tabTitle(tabId) }, c.label
+                    )
+                )
                 val headers = EngineRepo.webHeaders(
-                    c.pageUrl.ifBlank { c.url },
-                    c.url,
-                ).toMutableMap().apply { putAll(c.headers) }
-                when (c.kind) {
-                    Kind.FILE -> {
-                        // Do not probe signed YouTube URLs: the extra ranged
-                        // request can invalidate the token before the real
-                        // transfer starts. The engine validates the response.
-                        val id = EngineRepo.addAndStart(
-                            c.url,
-                            preferredName = c.label,
-                            headers = headers,
-                            downloadPage = c.pageUrl,
-                        )
-                        installBrowserRefresh(tabId, c, id)
-                    }
+                    named.pageUrl.ifBlank { named.url },
+                    named.url,
+                ).toMutableMap().apply { putAll(named.headers) }
+                when (named.kind) {
+                    Kind.FILE -> downloadFile(tabId, named, headers)
                     Kind.HLS -> {
-                        val (target, ext) = resolveHls(c.url, headers)
-                        val name = c.label.substringBeforeLast('.') + ext
+                        val (target, ext) = resolveHls(named.url, headers)
+                        val name = MediaIdentity.stripMediaExt(named.label) + ext
                         EngineRepo.addHlsAndStart(target, name, headers)
                     }
                     Kind.DASH -> {
                         val id = EngineRepo.addAndStart(
-                            c.url,
-                            preferredName = c.label,
+                            named.url,
+                            preferredName = MediaIdentity.fileNameFor(
+                                named.title, named.label, named.mimeType, named.url
+                            ),
                             streamMode = true,
                             headers = headers,
-                            downloadPage = c.pageUrl,
+                            downloadPage = named.pageUrl,
                         )
-                        installBrowserRefresh(tabId, c, id)
+                        installBrowserRefresh(tabId, named, id)
                     }
                 }
             }.onFailure {
@@ -433,6 +443,97 @@ object MediaCapture {
         }
     }
 
+    /** FILE handoff (F-09/F-12): video-only streams auto-pair with the best
+     *  audio candidate on the page and merge via DashMerge (the plugin flow);
+     *  with no audio candidate they download single with an honest warning. */
+    private suspend fun downloadFile(
+        tabId: Int,
+        named: Candidate,
+        headers: Map<String, String>,
+    ) {
+        val fileName = MediaIdentity.fileNameFor(
+            named.title, named.label, named.mimeType, named.url
+        )
+        if (MediaIdentity.isVideoOnlyLabel(named.label)) {
+            val audio = forTab(tabId).firstOrNull {
+                it.kind == Kind.FILE && MediaIdentity.isAudioOnlyLabel(it.label)
+            }
+            if (audio != null) {
+                val base = MediaIdentity.stripMediaExt(named.label)
+                val vExt = MediaIdentity.extForMime(named.mimeType)
+                    .ifBlank { MediaIdentity.extOfUrl(named.url) }.ifBlank { "mp4" }
+                val aExt = MediaIdentity.extForMime(audio.mimeType)
+                    .ifBlank { MediaIdentity.extOfUrl(audio.url) }.ifBlank { "m4a" }
+                val outExt = when {
+                    vExt == "webm" && (aExt == "webm" || aExt == "weba") -> "webm"
+                    vExt == "mp4" && (aExt == "m4a" || aExt == "mp4") -> "mp4"
+                    else -> "mkv"
+                }
+                val outName = "$base.$outExt"
+                val vid = EngineRepo.addAndStart(
+                    named.url,
+                    preferredName = "$base.video-part.$vExt",
+                    headers = headers,
+                    downloadPage = named.pageUrl,
+                )
+                val audioHeaders = EngineRepo.webHeaders(
+                    audio.pageUrl.ifBlank { audio.url }, audio.url,
+                ).toMutableMap().apply { putAll(audio.headers) }
+                val aid = EngineRepo.addAndStart(
+                    audio.url,
+                    preferredName = "$base.audio-part.$aExt",
+                    headers = audioHeaders,
+                    downloadPage = audio.pageUrl,
+                )
+                installBrowserRefresh(tabId, named, vid)
+                installBrowserRefresh(tabId, audio, aid)
+                if (vid >= 0 && aid >= 0) {
+                    DashMerge.watch(vid, aid, outName)
+                    toast("Video-only + audio: downloading both, auto-merge to $outName")
+                } else {
+                    toast("Video-only stream downloading (merge skipped: stream URL, not a plain file)")
+                }
+                return
+            }
+            toast("Video-only stream - no audio track found on this page")
+        }
+        // Do not probe signed YouTube URLs: the extra ranged request can
+        // invalidate the token before the real transfer starts. The engine
+        // validates the response. (Pre-existing rule, kept.)
+        val id = EngineRepo.addAndStart(
+            named.url,
+            preferredName = fileName,
+            headers = headers,
+            downloadPage = named.pageUrl,
+        )
+        installBrowserRefresh(tabId, named, id)
+    }
+
+    /** F-11: download one chosen HLS variant playlist instead of the master. */
+    fun downloadHlsVariant(tabId: Int, master: Candidate, variant: Candidate) {
+        scope.launch {
+            runCatching {
+                val headers = EngineRepo.webHeaders(
+                    variant.pageUrl.ifBlank { variant.url },
+                    variant.url,
+                ).toMutableMap().apply { putAll(variant.headers) }
+                val (target, ext) = resolveHls(variant.url, headers)
+                val namedMaster = master.copy(
+                    label = MediaIdentity.displayLabel(
+                        master.title.ifBlank { tabTitle(tabId) }, master.label
+                    )
+                )
+                val q = qualityOf(variant).ifBlank { "variant" }
+                val name = MediaIdentity.stripMediaExt(namedMaster.label) + " - " + q + ext
+                EngineRepo.addHlsAndStart(target, name, headers)
+                main.post { toast("Downloading HLS $q: " + name.take(60)) }
+            }.onFailure {
+                main.post {
+                    toast("Download not started: " + (it.message ?: it.javaClass.simpleName))
+                }
+            }
+        }
+    }
     /** Returns a named refusal if YouTube proves this link is a stub/dead,
      *  or null when the stream looks real (or the probe itself failed). */
     private fun ytStubError(url: String, headers: Map<String, String>): String? {

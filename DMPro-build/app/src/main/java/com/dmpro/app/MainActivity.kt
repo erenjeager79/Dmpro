@@ -1811,12 +1811,13 @@ class MainActivity : ComponentActivity() {
             )
             if (visible.isEmpty()) {
                 rows.addView(TextView(this).apply {
-                    text = "Nothing found in this filter.\nTap Rescan after the video starts playing."
+                    text = "Nothing found in this filter.\nPlay the video, then tap Media — streams appear automatically. Rescan re-scans the page."
                     setTextColor(ContextCompat.getColor(this@MainActivity, R.color.textDim))
                     setPadding(0, (24 * density).toInt(), 0, (24 * density).toInt())
                 })
                 return
             }
+            val bestUrl = MediaCapture.best(TabManager.activeId ?: -1)?.url
             visible.forEach { candidate ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -1836,15 +1837,15 @@ class MainActivity : ComponentActivity() {
                     MediaCapture.Kind.DASH -> "◇"
                     MediaCapture.Kind.FILE -> "•"
                 }
-                val type = when (MediaCapture.mediaType(candidate)) {
-                    MediaCapture.MediaType.VIDEO -> "video"
-                    MediaCapture.MediaType.AUDIO -> "audio"
-                    MediaCapture.MediaType.OTHER -> "file"
-                }
+                val type = MediaCapture.typeWord(candidate)
                 val details = buildList {
                     add(type)
-                    if (candidate.quality.isNotBlank()) add(candidate.quality)
+                    val q = MediaCapture.qualityOf(candidate)
+                    if (q.isNotBlank()) add(q)
                     if (candidate.track.isNotBlank()) add(candidate.track)
+                    if (candidate.durationSec > 0) {
+                        add(MediaIdentity.formatDuration(candidate.durationSec))
+                    }
                     if (candidate.sourceHint.isNotBlank() &&
                         candidate.sourceHint !in setOf("embedded", "perf", "fetch", "xhr", "media")
                     ) {
@@ -1853,7 +1854,7 @@ class MainActivity : ComponentActivity() {
                     if (candidate.size > 0) add(humanBytes(candidate.size))
                 }.joinToString(" · ")
                 val titleView = TextView(this).apply {
-                    text = mark + "  " + candidate.label.take(56) + "\n" + details
+                    text = mark + "  " + (if (candidate.url == bestUrl) "★ BEST · " else "") + candidate.label.take(56) + "\n" + details
                     setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text))
                     textSize = 15f
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1873,7 +1874,11 @@ class MainActivity : ComponentActivity() {
                     lifecycleScope.launch { MediaCapture.download(TabManager.current()?.id ?: -1, candidate) }
                 }
                 row.setOnLongClickListener {
-                    copyLink(candidate)
+                    if (candidate.kind == MediaCapture.Kind.HLS && candidate.isMaster) {
+                        showHlsVariantPicker(candidate) { dialog.dismiss() }
+                    } else {
+                        copyLink(candidate)
+                    }
                     true
                 }
                 rows.addView(row)
@@ -1910,6 +1915,37 @@ class MainActivity : ComponentActivity() {
                 render()
             }
         })
+
+        fun showHlsVariantPicker(master: MediaCapture.Candidate, onPicked: () -> Unit) {
+            val tabId = TabManager.activeId ?: -1
+            val variants = MediaCapture.hlsVariants(tabId, master)
+            if (variants.isEmpty()) {
+                Toast.makeText(
+                    this, "No variant list found for this stream", Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            val items = variants.map { v ->
+                val bits = buildList {
+                    add(MediaCapture.qualityOf(v).ifBlank { "variant" })
+                    if (v.track.isNotBlank()) add(v.track)
+                    if (MediaCapture.mediaType(v) == MediaCapture.MediaType.AUDIO) add("audio")
+                }
+                bits.joinToString(" · ")
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Choose HLS quality")
+                .setItems(items) { d, which ->
+                    d.dismiss()
+                    onPicked()
+                    Toast.makeText(
+                        this, "Downloading: " + items[which], Toast.LENGTH_SHORT
+                    ).show()
+                    MediaCapture.downloadHlsVariant(tabId, master, variants[which])
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
 
         dialog = AlertDialog.Builder(this)
             .setView(root)

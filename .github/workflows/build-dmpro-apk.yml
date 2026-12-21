@@ -82,17 +82,55 @@ jobs:
             -alias androiddebugkey -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=Android Debug,O=DMPro,C=IN"
 
+      - name: Unit tests (sniffing pure logic)
+        working-directory: DMPro-build
+        run: |
+          chmod +x gradlew
+          set +e
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee /tmp/test.log
+          code=${PIPESTATUS[0]}
+          grep -E "^e: |FAILED|error:" /tmp/test.log | head -n 12 | while IFS= read -r line; do echo "::error title=gradle-test::$line"; done
+          exit $code
+
+      - name: Report unit-test failures (diagnostics)
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import glob, xml.etree.ElementTree as ET
+          shown = 0
+          for path in sorted(glob.glob("DMPro-build/app/build/test-results/testDebugUnitTest/*.xml")):
+              try:
+                  tree = ET.parse(path)
+              except Exception:
+                  continue
+              for tc in tree.getroot().iter("testcase"):
+                  for fail in list(tc.iter("failure")) + list(tc.iter("error")):
+                      msg = (fail.get("message") or "").replace(chr(10), " ")[:220]
+                      print(f"::error title=test-failure::{tc.get('classname')}.{tc.get('name')}: {msg}")
+                      shown += 1
+                      if shown >= 8:
+                          break
+              if shown >= 8:
+                  break
+          if shown == 0:
+              print("::error title=test-failure::no JUnit XML parsed (build may have failed earlier)")
+          PYEOF
+
       - name: Build debug APK
         working-directory: DMPro-build
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          set +e
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee /tmp/build.log
+          code=${PIPESTATUS[0]}
+          grep -E "^e: |FAILED|error:" /tmp/build.log | head -n 12 | while IFS= read -r line; do echo "::error title=gradle-build::$line"; done
+          exit $code
 
       - name: Name the APK
         run: |
           cp DMPro-build/app/build/outputs/apk/debug/app-debug.apk \
-             DMPro-build/DMPro-v3.9.8-speedpass3.apk
-          ls -lh DMPro-build/DMPro-v3.9.8-speedpass3.apk
+             DMPro-build/DMPro-v3.9.9-sniff1.apk
+          ls -lh DMPro-build/DMPro-v3.9.9-sniff1.apk
 
       # Delivery channel: this sandbox cannot download Actions artifacts
       # (blob host blocked), but git push/pull to github.com works. CI
@@ -103,11 +141,11 @@ jobs:
       - name: Commit APK to this branch (delivery)
         run: |
           mkdir -p releases
-          cp DMPro-build/DMPro-v3.9.8-speedpass3.apk releases/
+          cp DMPro-build/DMPro-v3.9.9-sniff1.apk releases/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f releases/DMPro-v3.9.8-speedpass3.apk
-          git commit -m "Build artifact: DMPro-v3.9.8-speedpass3.apk [skip ci]"
+          git add -f releases/DMPro-v3.9.9-sniff1.apk
+          git commit -m "Build artifact: DMPro-v3.9.9-sniff1.apk [skip ci]"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Upload diagnostics on failure
@@ -135,6 +173,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DMPro-v3.9.8-speedpass3
-          path: DMPro-build/DMPro-v3.9.8-speedpass3.apk
+          name: DMPro-v3.9.9-sniff1
+          path: DMPro-build/DMPro-v3.9.9-sniff1.apk
           if-no-files-found: error

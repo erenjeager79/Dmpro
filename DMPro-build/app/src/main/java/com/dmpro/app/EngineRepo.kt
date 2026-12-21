@@ -644,7 +644,7 @@ object EngineRepo {
     ) {
         val (target, ext) = MediaCapture.resolveHlsForEngine(url, headers ?: webHeaders(url))
         val name = sanitizeName(
-            preferredName?.substringBeforeLast('.')?.plus(ext) ?: preferredName,
+            preferredName?.let { MediaIdentity.stripMediaExt(it) + ext } ?: preferredName,
             target,
         )
         val sub = folderFor(name)
@@ -946,7 +946,7 @@ object EngineRepo {
         val ext = name.substringAfterLast('.', "").lowercase()
         return when (ext) {
             "mkv", "mp4", "avi", "webm", "mov", "m4v", "flv", "wmv", "ts" -> "Videos"
-            "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus" -> "Music"
+            "mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "weba" -> "Music"
             "jpg", "jpeg", "png", "webp", "gif", "bmp" -> "Pictures"
             "zip", "rar", "7z", "tar", "gz", "xz", "bz2" -> "Compressed"
             "pdf", "epub", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv" -> "Docs"
