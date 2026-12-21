@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # for the transient "commit APK back to branch" delivery step below
 
 jobs:
   build:
