@@ -1786,6 +1786,37 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Media link copied", Toast.LENGTH_SHORT).show()
         }
 
+        fun showHlsVariantPicker(master: MediaCapture.Candidate, onPicked: () -> Unit) {
+            val tabId = TabManager.activeId ?: -1
+            val variants = MediaCapture.hlsVariants(tabId, master)
+            if (variants.isEmpty()) {
+                Toast.makeText(
+                    this, "No variant list found for this stream", Toast.LENGTH_SHORT
+                ).show()
+                return
+            }
+            val items = variants.map { v ->
+                val bits = buildList {
+                    add(MediaCapture.qualityOf(v).ifBlank { "variant" })
+                    if (v.track.isNotBlank()) add(v.track)
+                    if (MediaCapture.mediaType(v) == MediaCapture.MediaType.AUDIO) add("audio")
+                }
+                bits.joinToString(" · ")
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("Choose HLS quality")
+                .setItems(items) { d, which ->
+                    d.dismiss()
+                    onPicked()
+                    Toast.makeText(
+                        this, "Downloading: " + items[which], Toast.LENGTH_SHORT
+                    ).show()
+                    MediaCapture.downloadHlsVariant(tabId, master, variants[which])
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
         fun render() {
             rows.removeAllViews()
             val visible = raw.filter {
@@ -1915,37 +1946,6 @@ class MainActivity : ComponentActivity() {
                 render()
             }
         })
-
-        fun showHlsVariantPicker(master: MediaCapture.Candidate, onPicked: () -> Unit) {
-            val tabId = TabManager.activeId ?: -1
-            val variants = MediaCapture.hlsVariants(tabId, master)
-            if (variants.isEmpty()) {
-                Toast.makeText(
-                    this, "No variant list found for this stream", Toast.LENGTH_SHORT
-                ).show()
-                return
-            }
-            val items = variants.map { v ->
-                val bits = buildList {
-                    add(MediaCapture.qualityOf(v).ifBlank { "variant" })
-                    if (v.track.isNotBlank()) add(v.track)
-                    if (MediaCapture.mediaType(v) == MediaCapture.MediaType.AUDIO) add("audio")
-                }
-                bits.joinToString(" · ")
-            }.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("Choose HLS quality")
-                .setItems(items) { d, which ->
-                    d.dismiss()
-                    onPicked()
-                    Toast.makeText(
-                        this, "Downloading: " + items[which], Toast.LENGTH_SHORT
-                    ).show()
-                    MediaCapture.downloadHlsVariant(tabId, master, variants[which])
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
 
         dialog = AlertDialog.Builder(this)
             .setView(root)
