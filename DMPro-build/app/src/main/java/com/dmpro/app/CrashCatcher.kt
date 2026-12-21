@@ -29,6 +29,32 @@ object CrashCatcher {
         }
     }
 
+    /** SpeedPass3: write a startup-stage failure as the crash report. */
+    fun report(app: Context, stage: String, e: Throwable) {
+        runCatching {
+            File(app.filesDir, "crash.txt").writeText(
+                buildString {
+                    appendLine("${java.util.Date()} — startup stage: $stage")
+                    appendLine("${e.javaClass.name}: ${e.message}")
+                    appendLine(e.stackTraceToString())
+                }
+            )
+        }
+    }
+
+    /** SpeedPass3: read WITHOUT deleting — the old consume() deleted the
+     *  report at the END of onCreate, so a crash loop during startup
+     *  hid the error forever. Peek early, clear only after showing. */
+    fun peek(app: Context): String? {
+        val f = File(app.filesDir, "crash.txt")
+        if (!f.exists()) return null
+        return runCatching { f.readText() }.getOrNull()
+    }
+
+    fun clear(app: Context) {
+        runCatching { File(app.filesDir, "crash.txt").delete() }
+    }
+
     /** Returns and clears the previous crash report, if any. */
     fun consume(app: Context): String? {
         val f = File(app.filesDir, "crash.txt")

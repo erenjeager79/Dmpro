@@ -91,8 +91,8 @@ jobs:
       - name: Name the APK
         run: |
           cp DMPro-build/app/build/outputs/apk/debug/app-debug.apk \
-             DMPro-build/DMPro-v3.9.8-speedpass2.apk
-          ls -lh DMPro-build/DMPro-v3.9.8-speedpass2.apk
+             DMPro-build/DMPro-v3.9.8-speedpass3.apk
+          ls -lh DMPro-build/DMPro-v3.9.8-speedpass3.apk
 
       # Delivery channel: this sandbox cannot download Actions artifacts
       # (blob host blocked), but git push/pull to github.com works. CI
@@ -103,11 +103,11 @@ jobs:
       - name: Commit APK to this branch (delivery)
         run: |
           mkdir -p releases
-          cp DMPro-build/DMPro-v3.9.8-speedpass2.apk releases/
+          cp DMPro-build/DMPro-v3.9.8-speedpass3.apk releases/
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f releases/DMPro-v3.9.8-speedpass2.apk
-          git commit -m "Build artifact: DMPro-v3.9.8-speedpass2.apk [skip ci]"
+          git add -f releases/DMPro-v3.9.8-speedpass3.apk
+          git commit -m "Build artifact: DMPro-v3.9.8-speedpass3.apk [skip ci]"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
       - name: Upload diagnostics on failure
@@ -135,6 +135,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DMPro-v3.9.8-speedpass2
-          path: DMPro-build/DMPro-v3.9.8-speedpass2.apk
+          name: DMPro-v3.9.8-speedpass3
+          path: DMPro-build/DMPro-v3.9.8-speedpass3.apk
           if-no-files-found: error

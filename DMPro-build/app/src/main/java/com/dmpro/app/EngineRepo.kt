@@ -1053,8 +1053,11 @@ object EngineRepo {
             @Suppress("DEPRECATION")
             pub.canWrite()
         }
-        return if (canUsePublic) pub.apply { mkdirs() }
-        else appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!
+        if (canUsePublic) return pub.apply { mkdirs() }
+        // SpeedPass3: getExternalFilesDir can legitimately return null
+        // (storage unavailable) — the old !! was a startup NPE kill path.
+        return appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+            ?: File(appContext.filesDir, "downloads").apply { mkdirs() }
     }
 
     private fun startService() {

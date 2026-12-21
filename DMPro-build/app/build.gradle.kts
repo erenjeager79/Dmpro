@@ -21,8 +21,8 @@ android {
         applicationId = "com.dmpro.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 50 // SpeedPass2
-        versionName = "3.9.8-speedpass2"
+        versionCode = 51 // SpeedPass3 hotfix
+        versionName = "3.9.8-speedpass3"
     }
     // v3.5: project-local debug key (kept in signing/) so DMPro's signing
     // identity survives build-machine changes and updates always install

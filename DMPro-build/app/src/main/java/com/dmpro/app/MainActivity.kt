@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
     private var shieldTick: Runnable? = null
     private var refreshBtnView: TextView? = null
     private var tabStripSignature: String? = null
+    private var pendingCrashReport: String? = null // SpeedPass3
     private var isDragging = false
 
     private fun handleViewIntent(intent: android.content.Intent?) {
@@ -117,10 +118,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashCatcher.install(this)
+        // SpeedPass3: read any previous crash BEFORE the risky init below,
+        // and breadcrumb every stage. A failure in any single subsystem
+        // must degrade the app, never crash-loop the launch.
+        StartupLog.mark(this, "onCreate start")
+        pendingCrashReport = CrashCatcher.peek(this)
         setContentView(R.layout.activity_main)
-        EngineRepo.init(this)
+        runCatching { EngineRepo.init(this) }.onFailure { e ->
+            StartupLog.mark(this, "EngineRepo.init FAILED: ${e.javaClass.simpleName}")
+            CrashCatcher.report(this, "EngineRepo.init", e)
+        }
+        StartupLog.mark(this, "engine init done")
         // start the forked Brave-adblock engine (downloads lists + compiles in background)
-        com.dmpro.app.adblock.AdblockService.get(this).start()
+        runCatching { com.dmpro.app.adblock.AdblockService.get(this).start() }.onFailure { e ->
+            StartupLog.mark(this, "AdblockService.start FAILED: ${e.javaClass.simpleName}")
+        }
+        StartupLog.mark(this, "adblock start done")
 
         modeToggle = findViewById(R.id.modeToggle)
         downloadsTitle = findViewById(R.id.downloadsTitle)
@@ -178,7 +191,13 @@ class MainActivity : ComponentActivity() {
         grantButton = findViewById(R.id.grantButton)
 
         // ---- browser (Phase A) ----
-        TabManager.init(this, findViewById(R.id.webContainer))
+        runCatching { TabManager.init(this, findViewById(R.id.webContainer)) }.onFailure { e ->
+            // SpeedPass3: a broken WebView provider / restore failure must
+            // not kill the launch — downloads UI still opens.
+            StartupLog.mark(this, "TabManager.init FAILED: ${e.javaClass.simpleName}")
+            CrashCatcher.report(this, "TabManager.init", e)
+        }
+        StartupLog.mark(this, "tabs init done")
         TabManager.onStateChanged = { runOnUiThread { refreshBrowserChrome(); refreshTabStrip(); refreshMediaBar() } }
         TabManager.onGoogleBlocked = { sorryUrl -> runOnUiThread { showGoogleBlockedDialog(sorryUrl) } }
         // v3.5: ASK-policy site permissions (camera/mic/location)
@@ -194,7 +213,12 @@ class MainActivity : ComponentActivity() {
                     .show()
             }
         }
-        if (TabManager.current() == null) TabManager.newTab()
+        runCatching {
+            if (TabManager.current() == null) TabManager.newTab()
+        }.onFailure { e ->
+            StartupLog.mark(this, "first tab FAILED: ${e.javaClass.simpleName}")
+            CrashCatcher.report(this, "TabManager.newTab", e)
+        }
         runCatching {
             val limit = BrowserPrefs.speedLimit(this)
             if (limit > 0) EngineRepo.manager.limitGlobalSpeed(limit)
@@ -346,10 +370,11 @@ class MainActivity : ComponentActivity() {
         startPolling()
 
         // surface the REAL error from any previous crash (honest UI)
-        CrashCatcher.consume(this)?.let { report ->
+        pendingCrashReport?.let { report ->
+            CrashCatcher.clear(this)
             AlertDialog.Builder(this)
                 .setTitle("Last session crashed — real error")
-                .setMessage(report.take(1600))
+                .setMessage((report.take(1200) + "\n--- startup log ---\n" + StartupLog.tail(this)).take(2500))
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -2756,6 +2781,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        StartupLog.mark(this, "ui resumed") // SpeedPass3 breadcrumb
         TabManager.resumeActive() // SpeedPass2 B1
         EngineRepo.refreshTargetDir()
         checkClipboard()

@@ -47,6 +47,8 @@ object TabManager {
         var navigationFromGesture: Boolean = false,
         var navigationWasRedirect: Boolean = false,
         var lastStableUrl: String = "about:blank",
+        /** SpeedPass3: restored tab URL not yet loaded (loads on first switch). */
+        var pendingUrl: String? = null,
     )
 
     const val MAX_TABS = 6
@@ -286,7 +288,7 @@ object TabManager {
         tab.lastStableUrl = url
     }
 
-    fun newTab(url: String = "about:blank", fromPopup: Boolean = false, openerTabId: Int? = null): Tab? {
+    fun newTab(url: String = "about:blank", fromPopup: Boolean = false, openerTabId: Int? = null, deferLoad: Boolean = false): Tab? { // SpeedPass3 deferLoad
         if (tabs.size >= MAX_TABS) {
             Toast.makeText(appContext, "Max $MAX_TABS tabs — close one first", Toast.LENGTH_SHORT).show()
             return null
@@ -297,7 +299,14 @@ object TabManager {
         }
         tabs[tab.id] = tab
         switchTab(tab.id) // Brave parity: tap-opened flow tabs take the screen
-        if (url != "about:blank") tab.webView.loadUrl(url) else tab.url = "about:blank"
+        if (url != "about:blank" && deferLoad) {
+            // SpeedPass3: restored tabs must NOT all load at cold start —
+            // creating up to 6 WebViews and loading 6 heavy pages during
+            // onCreate got the process killed before opening on iQOO Z9.
+            // The page loads the first time the tab is actually switched to.
+            tab.pendingUrl = url
+            tab.url = url
+        } else if (url != "about:blank") tab.webView.loadUrl(url) else tab.url = "about:blank"
         scheduleSessionSave()
         return tab
     }
@@ -308,7 +317,7 @@ object TabManager {
         // background tabs must not burn CPU/bandwidth away from downloads.
         if (activeId != id) {
             activeId?.let { rememberActive(it) }
-            tabs[activeId]?.webView?.onPause()
+            runCatching { tabs[activeId]?.webView?.onPause() } // SpeedPass3 guard
         }
         // detach the old webview (keep its instance + state), attach the new one
         container.removeAllViews()
@@ -321,7 +330,14 @@ object TabManager {
             )
         )
         activeId = id
-        tab.webView.onResume()
+        runCatching { tab.webView.onResume() } // SpeedPass3 guard
+        if (!restoringSession) {
+            val pending = tab.pendingUrl
+            if (pending != null) {
+                tab.pendingUrl = null
+                runCatching { tab.webView.loadUrl(pending) }
+            }
+        }
         rememberActive(id)
         scheduleSessionSave()
         onStateChanged?.invoke()
@@ -564,11 +580,12 @@ object TabManager {
             for (index in 0 until minOf(urls.length(), MAX_TABS)) {
                 val url = urls.optString(index)
                 if (!url.startsWith("http")) continue
-                val tab = newTab(url) ?: continue
+                val tab = runCatching { newTab(url, deferLoad = true) }.getOrNull() ?: continue // SpeedPass3: lazy load + per-tab guard
                 tab.title = titles?.optString(index).orEmpty().ifBlank { tab.title }
                 restored.add(tab)
             }
             val activeIndex = sessionPrefs().getInt("active", 0)
+            restoringSession = false // SpeedPass3: active tab loads now, others stay pending
             restored.getOrNull(activeIndex)?.let { switchTab(it.id) }
         } finally {
             restoringSession = false
