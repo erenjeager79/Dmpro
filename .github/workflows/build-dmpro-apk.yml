@@ -29,26 +29,48 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # Install the Android SDK ourselves. History: setup-android@v3
-      # broke under the Node 24 runner runtime (run 50890877751), and
-      # this runner image has no sdkmanager on PATH (run 50891033030,
-      # exit 127). Downloading cmdline-tools directly removes both
-      # dependencies.
+      # Tooling probe reported via annotations (sandbox cannot fetch logs).
+      - name: Probe tooling (diagnostics)
+        continue-on-error: true
+        run: |
+          OUT="arch=$(uname -m) python3=$(command -v python3 || echo MISSING) curl=$(command -v curl || echo MISSING) unzip=$(command -v unzip || echo MISSING) java=$(command -v java || echo MISSING) sdkmanager=$(command -v sdkmanager || echo MISSING) keytool=$(command -v keytool || echo MISSING) yes=$(command -v yes || echo MISSING) HOME=$HOME PATH=$PATH"
+          echo "::error title=toolprobe::$OUT"
+
+      # Install the Android SDK ourselves using ONLY python3 (guaranteed
+      # on the runner) for download + zip extraction. History:
+      # setup-android@v3 broke under Node 24 (run 50890877751); the
+      # runner image has no sdkmanager (run 50891033030, exit 127) and
+      # the curl/unzip install also died with 127 (run 50891225646).
       - name: Install Android SDK (cmdline-tools + platform 37.1)
         run: |
           set -x
           export ANDROID_SDK_ROOT="$HOME/android-sdk"
-          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
-          curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools"
-          mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          python3 - <<'PYEOF'
+          import pathlib, shutil, urllib.request, zipfile
+          sdk = pathlib.Path.home() / "android-sdk"
+          dest = sdk / "cmdline-tools"
+          dest.mkdir(parents=True, exist_ok=True)
+          url = "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+          print("downloading", url)
+          urllib.request.urlretrieve(url, "/tmp/cmdline-tools.zip")
+          print("extracting")
+          with zipfile.ZipFile("/tmp/cmdline-tools.zip") as z:
+              z.extractall(dest)
+          shutil.move(str(dest / "cmdline-tools"), str(dest / "latest"))
+          print("extracted:", sorted(p.name for p in (dest / "latest" / "bin").iterdir()))
+          PYEOF
+          chmod +x "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/"*
           echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "sdk.dir=$ANDROID_SDK_ROOT" > DMPro-build/local.properties
-          sdkmanager --version
-          yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" || sdkmanager "platforms;android-37" "build-tools;37.0.0"
+          SDKMAN="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMAN" --version
+          mkdir -p "$ANDROID_SDK_ROOT/licenses"
+          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee" > "$ANDROID_SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd" > "$ANDROID_SDK_ROOT/licenses/android-sdk-preview-license"
+          yes | "$SDKMAN" --licenses || true
+          "$SDKMAN" "platforms;android-37.1" "build-tools;37.0.0" || "$SDKMAN" "platforms;android-37" "build-tools;37.0.0"
           ls "$ANDROID_SDK_ROOT/platforms"
 
       - name: Generate signing keystore (gitignored in repo)
@@ -83,6 +105,8 @@ jobs:
             echo "--- workspace ---"; ls -la
           } > diag.txt
           cat diag.txt
+          OUT=$(tr '\n' ';' < diag.txt | head -c 900)
+          echo "::error title=build-diagnostics::$OUT"
 
       - name: Upload diagnostics artifact
         if: failure()
